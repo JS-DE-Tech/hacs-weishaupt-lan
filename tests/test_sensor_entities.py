@@ -276,6 +276,52 @@ class SensorEntityTests(unittest.IsolatedAsyncioTestCase):
             await platform.async_setup_entry(hass, entry, add_entities)
         return added
 
+    async def test_extended_wtc_is_read_only_and_retains_zeros_and_raw_codes(self):
+        catalog = sensors.EXTENDED_EXPERIMENTAL_WTC_REGISTERS
+        cases = {
+            (7, 0, 0x2534, 0, 2): (1569, 15.69, "%"),
+            (7, 0, 0x2536, 0, 2): (758, 758, None),
+            (7, 0, 0x250A, 0, 1): (5, 5, None),
+            (7, 0, 0x250D, 2, 2): (40, 40, None),
+            (7, 0, 0x2523, 2, 2): (10000, 10000, None),
+            (7, 0, 0x256B, 2, 1): (45, 45, "%"),
+            (7, 0, 0x256C, 2, 1): (75, 75, "%"),
+            (9, 1, 0x266A, 2, 1): (9, 9, None),
+            (9, 1, 0x2629, 2, 2): (2200, 2200, None),
+        }
+        self.assertEqual(len(catalog), len(cases))
+        coordinator, entry = self._migration_fixture()
+        known = {(r.mi, r.mx, r.ox, r.os) for r in (
+            *coordinator.sensor_definitions, *sensors.EXPERIMENTAL_WTC_REGISTERS
+        )}
+        coordinator.experimental_wtc_registers = []
+        keys = {r.key for r in catalog}
+        normal = await self._add_migration_entities(coordinator, entry, [sensor])
+        old_ids = {e._attr_unique_id for e in normal}
+        self.assertTrue(old_ids.isdisjoint(f"{entry.entry_id}_{key}" for key in keys))
+        coordinator.extended_experimental_wtc_registers = list(catalog)
+        additions = await self._add_migration_entities(coordinator, entry, [sensor])
+        new = [e for e in additions if e._attr_unique_id not in old_ids]
+        self.assertEqual(len(new), 9)
+        self.assertEqual(len(keys), 9)
+        for entity in new:
+            r = entity._register
+            address = (r.mi, r.mx, r.ox, r.os)
+            self.assertNotIn(address, known)
+            known.add(address)
+            raw, value, unit = cases[(*address, r.vs)]
+            self.assertEqual(entity._attr_entity_category, "diagnostic")
+            self.assertTrue(entity._attr_name.startswith("EXP "))
+            self.assertEqual(getattr(entity, "_attr_native_unit_of_measurement", None), unit)
+            self.assertFalse(entity.available)
+            coordinator.data[r.key] = {"value_int": raw}
+            self.assertEqual(entity.native_value, value)
+            self.assertEqual(entity.extra_state_attributes["raw_unsigned"], raw)
+            coordinator.data[r.key] = {"value_int": 0}
+            self.assertTrue(entity.available)
+            self.assertEqual(entity.native_value, 0)
+        coordinator.async_enqueue_write.assert_not_awaited()
+
     async def test_first_setup_registers_real_parent_id_in_every_platform_order(self):
         """Any platform order must not depend on sensor being first."""
         for platforms in itertools.permutations(

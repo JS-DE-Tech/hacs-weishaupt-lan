@@ -252,8 +252,10 @@ Enable extended experimental read-only WTC sensors
 
 This option is also disabled by default and is only evaluated when the curated
 experimental option is enabled. The extended catalog is capped at 100 explicitly
-listed entities. It is currently empty: the nine previously extended WTC readings
-have been owner-confirmed and moved to the regular boiler device.
+listed entities. Version 0.6.0 adds nine read-only WTC candidates to this
+extended catalog. Only supported registers are exposed. These are separate
+from the nine readings promoted to the regular boiler device in 0.5.1.
+See the [registers and validation limits](docs/release-0.6.0.md).
 
 For correlation work, call the Home Assistant service:
 

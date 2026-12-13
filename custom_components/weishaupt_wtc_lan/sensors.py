@@ -2019,8 +2019,74 @@ CONFIRMED_WTC_SENSORS: list[WeishauptSensorDefinition] = [
 ]
 WTC_SENSORS.extend(CONFIRMED_WTC_SENSORS)
 
-# The nine former extended candidates now belong to the regular boiler device.
-EXTENDED_EXPERIMENTAL_WTC_REGISTERS: tuple[ExperimentalWtcRegister, ...] = ()
+# Additional, opt-in field diagnostics from #14. Preserve the contributor's
+# keys and keep unverified units/scales out of Home Assistant statistics.
+EXTENDED_EXPERIMENTAL_WTC_REGISTERS: tuple[ExperimentalWtcRegister, ...] = (
+    _experimental_wtc_register(
+        0x07, 0x00, 0x2534, 0x00, 2,
+        key="wtc_brenner_istleistung_kandidat",
+        display_name="EXP Brenner-Istleistung",
+        hint="Possible burner actual output. Compare with target during modulation.",
+        probable_unit="%", probable_scale=0.01, native_scale=0.01, signed=False,
+    ),
+    _experimental_wtc_register(
+        0x07, 0x00, 0x2536, 0x00, 2,
+        key="wtc_kessel_vorlauf_ist_kandidat",
+        display_name="EXP Kessel-Vorlauftemperatur (Rohwert)",
+        hint="Possible boiler flow temperature, distinct from VPT flow.",
+        probable_unit="°C", probable_scale=0.1,
+    ),
+    _experimental_wtc_register(
+        0x07, 0x00, 0x250A, 0x00, 1,
+        key="wtc_brennertaktsperre_kandidat",
+        display_name="EXP Brennertaktsperre (Rohwert)",
+        hint="Possible burner anti-cycling time.",
+        probable_unit="min", probable_scale=1.0, signed=False,
+    ),
+    _experimental_wtc_register(
+        0x07, 0x00, 0x250D, 0x02, 2,
+        key="wtc_schaltdifferenz_heizbetrieb_kandidat",
+        display_name="EXP Schaltdifferenz Heizbetrieb (Rohwert)",
+        hint="Possible switching differential for heating.",
+        probable_unit="K", probable_scale=0.1, signed=False,
+    ),
+    _experimental_wtc_register(
+        0x07, 0x00, 0x2523, 0x02, 2,
+        key="wtc_brennerleistung_max_heizbetrieb_kandidat",
+        display_name="EXP Maximale Brennerleistung Heizbetrieb (Rohwert)",
+        hint="Possible maximum burner output for heating.",
+        probable_unit="%", probable_scale=0.01, signed=False,
+    ),
+    _experimental_wtc_register(
+        0x07, 0x00, 0x256B, 0x02, 1,
+        key="wtc_pumpenleistung_min_heizbetrieb_kandidat",
+        display_name="EXP Minimale Pumpenleistung Heizbetrieb",
+        hint="Minimum heating pump output observed on one WTC-GW.",
+        probable_unit="%", probable_scale=1.0, native_scale=1.0, signed=False,
+    ),
+    _experimental_wtc_register(
+        0x07, 0x00, 0x256C, 0x02, 1,
+        key="wtc_pumpenleistung_max_heizbetrieb_kandidat",
+        display_name="EXP Maximale Pumpenleistung Heizbetrieb",
+        hint="Maximum heating pump output observed on one WTC-GW.",
+        probable_unit="%", probable_scale=1.0, native_scale=1.0, signed=False,
+    ),
+    _experimental_wtc_register(
+        0x09, 0x01, 0x266A, 0x02, 1,
+        key="wtc_pumpenregelungsart_kandidat",
+        display_name="EXP Pumpenregelungsart Heizbetrieb (Code)",
+        hint="Possible pump control mode.",
+        notes="9 = Konstantdruck Stufe 2 on one WTC-GW. Other codes unverified.",
+        signed=False,
+    ),
+    _experimental_wtc_register(
+        0x09, 0x01, 0x2629, 0x02, 2,
+        key="wtc_vpt_max_volumenstrom_kandidat",
+        display_name="EXP Maximaler VPT-Volumenstrom (Rohwert)",
+        hint="Possible VPT maximum flow, distinct from instantaneous flow.",
+        probable_unit="l/h", probable_scale=1.0, signed=False,
+    ),
+)
 EXTENDED_EXPERIMENTAL_WTC_MAX_ENTITIES = 100
 
 
