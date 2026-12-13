@@ -1,13 +1,16 @@
 # Confirmed Weishaupt CanApiJson Registers
 
-This document lists CanApiJson registers that have been confirmed through real read-only responses on tested Weishaupt hardware.
+**Integration version 0.6.0** · [Manifest](../custom_components/weishaupt_wtc_lan/manifest.json) · [Register definitions](../custom_components/weishaupt_wtc_lan/sensors.py)
 
-The purpose of this file is to separate:
+> [!IMPORTANT]
+> Version 0.6.0 corrects the flue gas and return temperature sources.
+> Existing entity IDs and historical values stay unchanged. Review any
+> automation that swapped these readings. See the [upgrade guide](release-0.6.0.md).
 
-- confirmed registers that are safe to use in the Home Assistant integration
-- empirically confirmed registers that are reliable on tested hardware but not fully documented upstream
-- mirrored or ambiguous registers that must not yet be exposed as separate entities
-- experimental candidates that still require correlation tests
+This reference distinguishes readings checked on specific installations from
+mirrored addresses and experimental candidates. A successful read establishes
+that a register responds. Its meaning and scale require separate evidence.
+Availability depends on the controller, firmware and installed modules.
 
 ## Safety and Protocol Notes
 
@@ -15,6 +18,7 @@ Register discovery uses read-only CanApiJson requests. The hot-water mode entry 
 
 ```text
 CM = 0x01  GET numeric value
+CM = 0x11  GET string value
 ```
 
 No write commands were used for register discovery.
@@ -24,13 +28,9 @@ CM = 0x03  SET numeric value
 CM = 0x13  SET string value
 ```
 
-Read requests should be sent in batches of no more than five frames.
-
-```text
-MAX_PARAMS_PER_REQUEST = 5
-```
-
-Testing on real hardware showed that larger mixed batches may return `CMD_ERROR` for later frames even when the same registers work correctly in smaller batches.
+The 0.6.0 integration sends at most **five frames** per numeric read request
+(`MAX_PARAMS_PER_REQUEST = 5` in [api.py](../custom_components/weishaupt_wtc_lan/api.py)).
+The smaller batches address reported errors at position six.
 
 All CanApiJson HTTP requests should be serialized through one shared client
 lock. The integration waits at least 300 ms between the completion of one HTTP
@@ -40,11 +40,11 @@ request and the start of the next request:
 MIN_REQUEST_GAP_SECONDS = 0.3
 ```
 
-Writable entity updates are queued centrally in the coordinator. Rapid changes
-are debounced for 750 ms, repeated pending writes to the same register keep only
-the newest value, and writes to different registers are sent one at a time in
-order. After the final acknowledged write, the integration waits 10 seconds
-before requesting one full coordinator refresh:
+The coordinator queues writes and debounces rapid changes for 750 ms.
+It retains the latest pending target for each register and processes writes
+one at a time. Ordinary writes trigger a full refresh after a 10-second
+settling period. The [persistent hot-water mode](#domestic-hot-water-registers)
+has its own readback checks.
 
 ```text
 WRITE_DEBOUNCE_SECONDS = 0.75
@@ -78,18 +78,19 @@ Examples:
 0 kW
 ```
 
-Only known sentinel values should be treated as unavailable:
+Check the response width before interpreting unavailable values. An empty payload is missing data.
 
-```text
-0x8000
-0xFFFF
-0x80000000
-0xFFFFFFFF
-```
+| Response size | Numeric sensor sentinels |
+|---|---|
+| 2 bytes | `0x8000`, `0xFFFF` |
+| 4 bytes | `0x80000000`, `0xFFFFFFFF` |
 
 ## Register Format
 
-The integration uses the following fields:
+Compact addresses use `MI/MX/OX/OS` in hexadecimal. `VS` is the byte count.
+Where the request and response differ, `GET → reply` gives both lengths.
+The integration uses `request_vs` for the GET frame and checks the response
+address, `vs` and payload length against the sensor definition.
 
 | Field | Meaning |
 |---|---|
@@ -128,10 +129,10 @@ Decoded:
 | `sg_aussentemperatur` | Outdoor temperature | `0x01` | `0x00` | `0x26B1` | `0x02` | `2` | × `0.1 °C` | Confirmed |
 | `sg_waermeanforderung_heizung` | Heating demand | `0x01` | `0x00` | `0x259C` | `0x01` | `2` | × `0.1 °C` | Confirmed |
 | `sg_waermeanforderung_warmwasser` | Domestic-hot-water demand | `0x01` | `0x00` | `0x259D` | `0x01` | `2` | × `0.1 °C` | Confirmed |
-| `sg_plattenwaermetauscher_b2` | Plate heat exchanger temperature | `0x01` | `0x00` | `0x261F` | `0x02` | `2` | × `0.1 °C` | Confirmed |
-| `sg_pufferspeicher_oben` | Upper buffer-storage temperature | `0x01` | `0x00` | `0x2560` | `0x02` | `2` | × `0.1 °C` | Confirmed |
-| `sg_pufferspeicher_unten` | Lower buffer-storage temperature | `0x01` | `0x00` | `0x2561` | `0x02` | `2` | × `0.1 °C` | Confirmed |
-| `sg_canopen_diagnoseblock` | CANopen error/warning diagnostic block | `0x01` | `0x00` | `0x263F` | `0x00` | `8` | raw hex | Confirmed |
+| `sg_plattenwaermetauschertemperatur_b2` | Plate heat exchanger temperature | `0x01` | `0x00` | `0x261F` | `0x02` | `2` | × `0.1 °C` | Confirmed |
+| `sg_pufferspeicher_temperatur_oben` | Upper buffer-storage temperature | `0x01` | `0x00` | `0x2560` | `0x02` | `2` | × `0.1 °C` | Confirmed |
+| `sg_pufferspeicher_temperatur_unten` | Lower buffer-storage temperature | `0x01` | `0x00` | `0x2561` | `0x02` | `2` | × `0.1 °C` | Confirmed |
+| `sg_canopen_fehlerblock` | CANopen error/warning diagnostic block | `0x01` | `0x00` | `0x263F` | `0x00` | `8` | raw hex | Confirmed |
 
 ### System Operating Mode Mapping
 
@@ -156,7 +157,7 @@ System operating mode = Summer
 
 ## Heating-Circuit Registers
 
-The same register structure is used for each heating circuit.
+The shared heating-circuit registers use the following module and instance numbers.
 
 | Heating circuit | MI | MX |
 |---|---:|---:|
@@ -200,53 +201,71 @@ The real metadata also provides optional logical device display names:
 | `M06_*.BIN` | Netzwerk |
 | `M07_*.BIN` | WTC Kessel |
 
-The historic HK2 technical key prefix `hk_` is intentionally retained for
-backward compatibility with existing unique IDs, dashboards, and automations.
+The table lists the suffixes used by HK2 (`hk_`) and HK3 (`hk3_`).
+HK1 uses `sg_` keys such as `sg_betriebsart_hk1_vorgabe`. These internal
+keys are independent of the display names in Home Assistant.
 
-| Key suffix | Description | OX | OS | VS | Scaling / Mapping | Status |
+| HK2/HK3 key suffix | Description | OX | OS | VS | Scaling / Mapping | Status |
 |---|---|---:|---:|---:|---|---|
 | `betriebsart_vorgabe` | Operating-mode target | `0x2533` | `0x02` | `1` | enum | Confirmed |
-| `so_wi_umschaltung` | Summer/winter changeover | `0x2582` | `0x02` | `1` | boolean | Confirmed |
+| `sowi_umschaltung` | Summer/winter changeover | `0x2582` | `0x02` | `1` | boolean | Confirmed |
 | `betriebsart_aktuell` | Current operating mode | `0x257E` | `0x04` | `1` | enum | Confirmed |
 | `status` | Current heating-circuit status | `0x257E` | `0x05` | `1` | enum | Confirmed |
-| `raumsoll_komfort` | Comfort room target temperature | `0x253B` | `0x02` | `2` | × `0.1 °C` | Confirmed |
-| `raumsoll_normal` | Normal room target temperature | `0x253A` | `0x02` | `2` | × `0.1 °C` | Confirmed |
-| `raumsoll_absenk` | Reduced room target temperature | `0x2539` | `0x02` | `2` | × `0.1 °C` | Confirmed |
-| `raumsoll_aktuell` | Current room target temperature | `0x2558` | `0x02` | `2` | × `0.1 °C` | Confirmed |
-| `vorlaufsoll_komfort` | Comfort flow target temperature | `0x256B` | `0x02` | `2` | × `0.1 °C` | Confirmed |
-| `vorlaufsoll_normal` | Normal flow target temperature | `0x256A` | `0x02` | `2` | × `0.1 °C` | Confirmed |
-| `vorlaufsoll_absenk` | Reduced flow target temperature | `0x2569` | `0x02` | `2` | × `0.1 °C` | Confirmed |
-| `vorlaufsoll_sonderniveau` | Special-level flow target temperature | `0x252C` | `0x02` | `2` | × `0.1 °C` | Confirmed |
-| `vorlaufsoll_aktuell` | Current flow target temperature | `0x2559` | `0x02` | `2` | × `0.1 °C` | Confirmed |
+| `raumsolltemperatur_komfort` | Comfort room target temperature | `0x253B` | `0x02` | `2` | × `0.1 °C` | Confirmed |
+| `raumsolltemperatur_normal` | Normal room target temperature | `0x253A` | `0x02` | `2` | × `0.1 °C` | Confirmed |
+| `raumsolltemperatur_absenk` | Reduced room target temperature | `0x2539` | `0x02` | `2` | × `0.1 °C` | Confirmed |
+| `raumsolltemperatur_aktuell` | Current room target temperature | `0x2558` | `0x02` | `2` | × `0.1 °C` | Confirmed |
+| `vorlaufsolltemperatur_komfort` | Comfort flow target temperature | `0x256B` | `0x02` | `2` | × `0.1 °C` | Confirmed |
+| `vorlaufsolltemperatur_normal` | Normal flow target temperature | `0x256A` | `0x02` | `2` | × `0.1 °C` | Confirmed |
+| `vorlaufsolltemperatur_absenk` | Reduced flow target temperature | `0x2569` | `0x02` | `2` | × `0.1 °C` | Confirmed |
+| `vorlaufsolltemperatur_sonderniveau` | Special-level flow target temperature | `0x252C` | `0x02` | `2` | × `0.1 °C` | Confirmed |
+| `vorlaufsolltemperatur_aktuell` | Current flow target temperature | `0x2559` | `0x02` | `2` | × `0.1 °C` | Confirmed |
 | `vorlaufisttemperatur` | Current flow temperature | `0x2507` | `0x02` | `2` | × `0.1 °C` | Confirmed |
 
-### Read-only HK1 temperature limits
+### Read-only HK1 settings in 0.6.0
 
-These three HK1 registers need a one-byte numeric GET (`request_vs=1`).
-The reply must carry two bytes (`vs=2`) at the same MI/MX/OX/OS.
-[#12](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/pull/12) reports two
-matching reads per setting on a WTC-GW 15-B. Each value is signed × 0.1 °C.
+All twelve settings use `MI=02` and `MX=00`. The display checks in
+[#9](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/pull/9),
+[#10](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/pull/10),
+[#11](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/pull/11),
+[#12](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/pull/12) and
+[#13](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/pull/13)
+cover individual settings and codes. Other controllers may return different values.
 
-| Setting | Address | Raw | Display |
+| Setting | MI/MX/OX/OS | GET → reply (bytes) | Conversion or observed mapping |
 |---|---|---|---|
-| Minimum flow target | `02/00/251B/02` | 150 | 15.0 °C |
-| Maximum flow target | `02/00/251C/02` | 800 | 80.0 °C |
-| Summer/winter switching temperature | `02/00/257B/02` | 160 | 16.0 °C |
+| Heating curve slope | `02/00/254B/02` | 2 → 2 | Unsigned × 0.1 |
+| Parallel shift | `02/00/25AD/02` | 2 → 2 | Signed × 0.1 K |
+| Flow target at the heating limit | `02/00/25C7/02` | 2 → 2 | Unsigned × 0.1 °C |
+| Frost protection threshold | `02/00/2554/02` | 2 → 2 | Signed × 0.1 °C |
+| Heat-up optimization | `02/00/25A3/02` | 1 → 1 | 0 = Aus |
+| Building construction | `02/00/256E/02` | 1 → 1 | 2 = leicht |
+| Minimum flow target | `02/00/251B/02` | 1 → 2 | Signed × 0.1 °C, e.g. 150 → 15.0 °C |
+| Maximum flow target | `02/00/251C/02` | 1 → 2 | Signed × 0.1 °C, e.g. 800 → 80.0 °C |
+| Summer/winter switching temperature | `02/00/257B/02` | 1 → 2 | Signed × 0.1 °C, e.g. 160 → 16.0 °C |
+| Outdoor level raise threshold | `02/00/2581/02` | 2 → 2 | Signed × 0.1 °C |
+| Domestic hot water priority | `02/00/2537/02` | 1 → 1 | 0 = Vorrang |
+| Room target heating limit | `02/00/257C/02` | 1 → 1 | 1 = Ein |
 
-The existing changeover state remains at `02/00/2582/02`.
+The switching **state** still comes from `02/00/2582/02`. The level raise
+threshold stays numeric even where the controller displayed “Aus” at
+−20.0 °C. Unmapped setting codes appear as `Unknown (n)`.
 
-### Read-only HK1 efficiency settings
+### Heating-circuit pumps and mixers
 
-[#13](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/pull/13) adds three
-display comparisons on one WTC-GW 15-B. Unverified codes are shown as
-`Unknown (n)`. The outdoor threshold remains numeric even where the display
-showed "Aus" at −20.0 °C.
+These regular read-only readings were added in 0.5.0. All use one byte.
+See the [display comparisons](field-validation-0.5.0.md) for the observed values.
 
-| Setting | Address | Size | Observed value |
-|---|---|---|---|
-| Outdoor level raise threshold | `02/00/2581/02` | 2 signed bytes × 0.1 °C | −200 → −20.0 °C |
-| Domestic hot water priority | `02/00/2537/02` | 1 byte | 0 = Vorrang |
-| Room target heating limit | `02/00/257C/02` | 1 byte | 1 = Ein |
+| Key | MI/MX/OX/OS | Meaning |
+|---|---|---|
+| `hk_mischerstellung_soll` | `02/01/2536/02` | HK2 mixer target (%) |
+| `hk_mischerstellung_ist` | `02/01/254F/02` | HK2 reported mixer position (%) |
+| `hk_pumpe_heizkreis` | `02/01/2546/02` | HK2 pump state |
+| `hk3_pumpe_heizkreis` | `02/02/2546/02` | HK3 pump state |
+
+The controller reported `1` (on) for both pumps. The `0` (off) mapping
+still needs a simultaneous display check. The HK1 pump and HK1/HK3 mixer
+positions remain optional read-only candidates.
 
 ### Heating-Circuit Target Operating Mode Mapping
 
@@ -280,22 +299,33 @@ HK3 operating-mode target = Time Program 1
 |---|---|---:|---:|---:|---:|---:|---|---|
 | `sg_status_warmwasser` | Domestic-hot-water status | `0x03` | `0x00` | `0x2569` | `0x02` | `1` | enum | Confirmed |
 | `sg_warmwasser_push` | One-shot domestic-hot-water push action | `0x03` | `0x00` | `0x2549` | `0x02` | `1` | boolean | Confirmed |
-| `sg_ww_solltemperatur_normal` | Normal domestic-hot-water target temperature | `0x03` | `0x00` | `0x2539` | `0x02` | `2` | × `0.1 °C` | Confirmed |
-| `sg_ww_solltemperatur_absenk` | Reduced domestic-hot-water target temperature | `0x03` | `0x00` | `0x2538` | `0x02` | `2` | × `0.1 °C` | Confirmed |
-| `sg_ww_solltemperatur_aktuell` | Current domestic-hot-water target temperature | `0x03` | `0x00` | `0x252C` | `0x02` | `2` | × `0.1 °C` | Confirmed |
+| `sg_wwsolltemperatur_normal` | Normal domestic-hot-water target temperature | `0x03` | `0x00` | `0x2539` | `0x02` | `2` | × `0.1 °C` | Confirmed |
+| `sg_wwsolltemperatur_absenk` | Reduced domestic-hot-water target temperature | `0x03` | `0x00` | `0x2538` | `0x02` | `2` | × `0.1 °C` | Confirmed |
+| `sg_wwsolltemperatur_aktuell` | Current domestic-hot-water target temperature | `0x03` | `0x00` | `0x252C` | `0x02` | `2` | × `0.1 °C` | Confirmed |
 | `sg_warmwassertemperatur` | Current domestic-hot-water temperature | `0x03` | `0x00` | `0x2529` | `0x02` | `2` | × `0.1 °C` | Confirmed |
 | `sg_ruecklauftemperatur_zirkulation` | Circulation return temperature | `0x03` | `0x00` | `0x2557` | `0x02` | `2` | × `0.1 °C` | Confirmed |
 | `sg_pumpe_warmwasser` | Domestic-hot-water pump | `0x03` | `0x00` | `0x2551` | `0x02` | `1` | boolean | Confirmed |
-| `sg_betriebsart_warmwasser` | Permanent domestic-hot-water on/off | `0x03` | `0x00` | `0x2520` | `0x02` | `1` | 1 = Ein, 2 = Aus | Empirically confirmed (read and write, WTC-GB 15-B) |
+| `sg_betriebsart_warmwasser` | Persistent hot-water mode | `0x03` | `0x00` | `0x2520` | `0x02` | `1` | 1 = Ein, 2 = Aus | Contributor test on a WTC-GB 15-B ([#20](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/pull/20)) |
 
-The one-shot push register must not be exposed as a permanent on/off switch.
+The optional **Warmwasser** switch is disabled by default. It controls
+the persistent mode. The controller's schedule still determines heating times.
+The push button requests one heating cycle and the pump sensor reports pump state.
+
+For the persistent mode, the integration checks a fresh reading first and
+skips an unchanged target. After a matching acknowledgement it reads back
+the mode after 10 seconds. If needed, it reads once more 5 seconds later.
+It never automatically resends the command. Verification on other installations
+remains open. See the [switch notes](release-0.6.0.md#persistent-hot-water-switch).
 
 ## WTC Boiler Registers
+
+The table uses the corrected 0.6.0 mapping. Earlier releases assigned
+`07/00/2537/00` to return temperature and `07/00/2533/02` to flue gas.
 
 | Key | Description | MI | MX | OX | OS | VS | Scaling / Mapping | Status |
 |---|---|---:|---:|---:|---:|---:|---|---|
 | `wtc_betriebsphase` | WTC operating phase | `0x09` | `0x01` | `0x2639` | `0x00` | `1` | enum | Confirmed |
-| `wtc_brennerphase` | Burner operating phase | `0x07` | `0x00` | `0x2541` | `0x00` | `1` | enum | Confirmed |
+| `wtc_betriebsphase_brenner` | Burner operating phase | `0x07` | `0x00` | `0x2541` | `0x00` | `1` | enum | Confirmed |
 | `wtc_vorlaufsolltemperatur` | Flow target temperature | `0x07` | `0x00` | `0x2545` | `0x00` | `2` | × `0.1 °C` | Confirmed |
 | `wtc_kesseltemperatur` | Boiler temperature | `0x07` | `0x00` | `0x2532` | `0x00` | `2` | × `0.1 °C` | Confirmed |
 | `wtc_abgastemperatur` | Flue-gas temperature | `0x07` | `0x00` | `0x2537` | `0x00` | `2` | × `0.1 °C` | Empirically confirmed |
@@ -304,7 +334,7 @@ The one-shot push register must not be exposed as a permanent on/off switch.
 | `wtc_anlagendruck` | System pressure | `0x09` | `0x01` | `0x2614` | `0x02` | `2` | × `0.01 bar` | Confirmed |
 | `wtc_waermeleistung_vpt` | VPT thermal output | `0x09` | `0x01` | `0x2631` | `0x02` | device-dependent response size | × `0.01 kW` | Confirmed |
 | `wtc_tageswaermemenge_vortag_heizen` | Previous-day heat quantity: heating | `0x09` | `0x01` | `0x2626` | `0x02` | `4` | × `0.01 kWh` | Confirmed |
-| `wtc_tageswaermemenge_vortag_warmwasser` | Previous-day heat quantity: domestic hot water | `0x09` | `0x01` | `0x2627` | `0x02` | `4` | × `0.01 kWh` | Confirmed |
+| `wtc_tageswaermemenge_vortag_ww` | Previous-day heat quantity: domestic hot water | `0x09` | `0x01` | `0x2627` | `0x02` | `4` | × `0.01 kWh` | Confirmed |
 | `wtc_tageswaermemenge_vortag_gesamt` | Previous-day heat quantity: total | `0x09` | `0x01` | `0x2628` | `0x02` | `4` | × `0.01 kWh` | Confirmed |
 | `wtc_zeit_bis_wartung` | Remaining time until maintenance | `0x09` | `0x01` | `0x2641` | `0x00` | `2` | `h` | Empirically confirmed |
 | `wtc_wartungsintervall` | Maintenance interval | `0x09` | `0x01` | `0x2642` | `0x00` | `2` | `h` | Empirically confirmed |
@@ -319,6 +349,25 @@ The maintenance values were correlated against a real installation display
 showing roughly `4997 h` remaining and a `5000 h` interval. They are read-only
 diagnostics only; the integration does not expose reset or write operations for
 maintenance.
+
+### Regular WTC readings added in 0.5.1 and 0.6.0
+
+The [nine owner-confirmed readings](confirmed-wtc-readings.md) include
+internal pump target, fan speed and control, gas valve control, gas/air
+ratio and four ionisation signals. Since 0.5.1 these are regular read-only
+boiler sensors independent of the experimental options.
+
+Two more read-only boiler sensors were added in 0.6.0 based on
+[#14](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/pull/14).
+Their internal keys retain the original `_kandidat` suffix.
+
+| Key | MI/MX/OX/OS | GET → reply (bytes) | Meaning and scale |
+|---|---|---|---|
+| `wtc_brenner_sollleistung_kandidat` | `07/00/2542/00` | 2 → 2 | Burner target, × 0.01 % |
+| `wtc_pumpe_intern_elektrische_leistung_kandidat` | `09/01/261B/02` | 2 → 1 | Internal pump electrical power, × 1 W |
+
+The pump target at `09/01/2619/02` is a percentage. Electrical power uses
+watts. The boiler's VPT heat output at `09/01/2631/02` uses kilowatts.
 
 ### Confirmed Real WTC Responses
 
@@ -362,7 +411,7 @@ The total-counter values were observed at multiple mirrored register addresses.
 
 The tested portal displayed resettable and lifetime counters with identical values. Therefore, the exact distinction between the mirrored addresses still requires additional verification.
 
-The integration should currently use only:
+The integration uses the following addresses for lifetime counters.
 
 ```text
 Burner starts total:
@@ -387,9 +436,9 @@ enabled, setup probes the following curated WTC candidates. Candidates that
 return `CMD_RESPONSE` are exposed on the separate `WTC Experimental Diagnostics`
 device. Candidates that return `CMD_ERROR` are skipped.
 
-These values are intentionally raw diagnostics for correlation testing. They do
-not have confirmed meanings, units, device classes, state classes, or write
-support.
+The following table covers the original curated catalog. It exposes raw
+values for comparison. Support for an address alone does not establish a
+physical unit or a writable setting.
 
 | Address | VS | Notes |
 |---|---:|---|
@@ -397,7 +446,7 @@ support.
 | `09/01/2611/02` | `2` | Candidate temperature-related WTC value, probable scale `0.1 C` |
 | `09/01/2612/02` | `2` | Candidate temperature-related WTC value, probable scale `0.1 C` |
 | `09/01/2615/02` | `2` | Probable VPT flow temperature, probable scale `0.1 C` |
-| `09/01/2619/02` | `1` | Probable internal pump modulation, probable unit `%` |
+| `09/01/2619/02` | `1` | Legacy raw diagnostic for the address also used by the regular pump target sensor (%) |
 | `09/01/263A/02` | `2` | Curated experimental candidate |
 | `09/01/2679/00` | `2` | Curated experimental candidate |
 | `09/01/268A/00` | `4` | Curated experimental candidate |
@@ -413,9 +462,9 @@ support.
 | `09/01/2908/00` | `2` | Curated experimental candidate |
 | `09/01/2922/00` | `1` | Curated experimental candidate |
 
-Experimental entities keep the primary state as the raw signed integer. Hints,
-confidence, probable unit, and probable scale are exposed only as attributes
-until the register meaning is confirmed.
+Curated diagnostics report signed raw integers. The confidence, probable
+unit and scale appear as attributes. Use the regular pump target sensor
+for the percentage at `09/01/2619/02`.
 
 Raw experimental `0` or `1` values are not automatically classified as binary
 states. Confirmed binary/state-like values can keep explicit mappings such as
@@ -423,20 +472,29 @@ states. Confirmed binary/state-like values can keep explicit mappings such as
 
 ### Extended Experimental Catalog
 
-The option `Enable extended experimental read-only WTC sensors` adds
-infrastructure for a capped second catalog under the same `WTC Experimental
-Diagnostics` device. The catalog is disabled by default, is only evaluated when
-curated experimental sensors are enabled, and is capped at 100 explicitly listed
-addresses.
+The catalog was empty in 0.5.1. In 0.6.0, enabling **both** WTC experimental
+options probes the nine candidates below. Only supported responses create
+entities on `WTC Experimental Diagnostics`. Both options default to off.
 
-Current catalog: empty.
+All nine are **read-only diagnostics**. The labels describe the proposed
+meanings. Only the three percentages below have a native scale. The other
+states remain raw until validated.
 
-Reason: the committed discovery artifacts contain broad scan outputs and
-candidate hits, but not a reviewed semantic list that safely excludes mirrors,
-static tables, network values, already confirmed regular sensors, and existing
-curated experimental entries. A curated correlation artifact with address,
-observed values over time, suspected meaning, and exclusion rationale is needed
-before populating this list.
+| Candidate | MI/MX/OX/OS | VS | Home Assistant state |
+|---|---|---:|---|
+| Actual burner output | `07/00/2534/00` | 2 | Unsigned × 0.01 % |
+| Boiler flow temperature | `07/00/2536/00` | 2 | Signed raw |
+| Burner anti-cycling time | `07/00/250A/00` | 1 | Unsigned raw |
+| Heating switching differential | `07/00/250D/02` | 2 | Unsigned raw |
+| Maximum burner output in heating mode | `07/00/2523/02` | 2 | Unsigned raw |
+| Minimum pump output in heating mode | `07/00/256B/02` | 1 | Unsigned × 1 % |
+| Maximum pump output in heating mode | `07/00/256C/02` | 1 | Unsigned × 1 % |
+| Pump control mode | `09/01/266A/02` | 1 | Raw code |
+| Maximum VPT flow | `09/01/2629/02` | 2 | Unsigned raw |
+
+One WTC-GW showed “Konstantdruck Stufe 2” for pump control code `9`.
+Other codes remain unverified. Instantaneous VPT flow at `09/01/2613/02`
+cannot establish the maximum flow setting.
 
 ## Network Diagnostic Registers
 
@@ -487,28 +545,35 @@ credentials.
 
 ## Derived Device Date and Time
 
-The integration derives separate diagnostic date and clock-time sensors from
-the existing raw Systemgeraet components:
+The integration derives these diagnostic values from the same five Systemgerät components.
 
 | Derived key | Source components | Format |
 |---|---|---|
 | `sg_device_date` | `sg_datum_tag`, `sg_datum_monat`, `sg_datum_jahr` | `DD.MM.YYYY` |
 | `sg_device_clock_time` | `sg_uhrzeit_stunden`, `sg_uhrzeit_minuten` | `HH:MM` |
 | `sg_device_time` | All five fresh date and time components | Timezone-aware timestamp |
-| `sg_device_clock_drift` | Device timestamp minus poll midpoint, rounded down to the minute | Signed seconds |
+| `sg_device_clock_drift` | Device timestamp minus the start of the minute containing the poll midpoint | Signed seconds |
 
-Validated date field order on tested hardware:
+Each of the following raw components uses one byte.
 
 | Raw component key | Address | Meaning |
 |---|---|---|
 | `sg_datum_jahr` | `01/00/2563/02` | year offset, for example `26` -> `2026` |
 | `sg_datum_monat` | `01/00/2563/03` | month |
 | `sg_datum_tag` | `01/00/2563/04` | day |
+| `sg_uhrzeit_stunden` | `01/00/2562/02` | hour |
+| `sg_uhrzeit_minuten` | `01/00/2562/03` | minute |
 
-These Systemgeraet date/time component registers are confirmed readable via
-`SRC=DDC`. Real-hardware write attempts using normal `CMD_SET` for the year,
-minute, and combined hour/minute objects returned `CMD_ERROR`; automatic
-Systemgeraet time synchronization is therefore not implemented.
+The optional drift entity is disabled by default. The timestamp and drift
+use all five fresh bytes from one poll and the Home Assistant time zone.
+The poll must finish within 60 seconds without crossing midnight or a UTC
+offset change. Missing, invalid or ambiguous local times yield no new sample.
+Positive drift means the controller is ahead of the poll midpoint rounded
+down to the minute.
+
+These components were readable via `SRC=DDC`. Reported write tests for year,
+minute and combined hour/minute returned `CMD_ERROR`. The integration does
+not set the device clock.
 
 No extra protocol reads are added for these derived sensors. `sg_device_date`
 and `sg_device_clock_time` are enabled by default. The raw component entities
@@ -545,50 +610,28 @@ headers, tokens, cookies, and HTTP credentials.
 
 ## Broad Experimental Candidates
 
-The following broad discovery topics are intentionally not exposed as regular
-Home Assistant entities.
-
-Their meaning, scaling, stability, or mirrored-register behavior still requires targeted correlation testing.
+The following questions remain open beyond the regular readings above.
+Use read-only comparisons to check the interpretation on each installation.
 
 ### System and Heating Circuits
 
-- outdoor-temperature minimum and maximum
-- outdoor-temperature reset
-- damped and mixed outdoor temperature
-- per-circuit heating demand
-- heating-curve slope
-- parallel shift
-- minimum and maximum flow limits
-- pump state
-- mixer target and actual position
-- optimization correction values
-- party and heating-pause parameters
-- holiday parameters
-- screed-program parameters
+- Outdoor temperature history and damping, including mixed values
+- Heat demand for individual circuits and HK2/HK3 equivalents of the HK1 settings
+- HK1 pump status, HK1/HK3 mixer positions and a simultaneous HK2/HK3 pump-off check
+- Optimization corrections, party, heating pause, holiday and screed programs
 
 ### Domestic Hot Water
 
-- writable operating mode
-- loading strategy
-- switching differential
-- maximum loading time
-- legionella-protection configuration
-- solar loading shutdown threshold
+- Additional operating modes beyond the persistent on/off setting
+- Loading strategy, switching differential and maximum loading time
+- Legionella protection configuration and solar loading shutdown threshold
 
 ### WTC / WE0
 
-- resettable burner-start counter
-- resettable burner operating-hours counter
-- maintenance dates and maintenance intervals
-- pump modulation
-- pump electrical power
-- internal three-way valve state
-- ionization-signal values
-- gas-valve offset and control values
-- flame-formation time
-- fan speed and fan-control values
-- gas pressure
-- decoded fault-memory values
+- Resettable counters versus lifetime totals and service dates
+- The nine extended diagnostics, particularly pump control codes and maximum VPT flow
+- Internal three-way valve state, gas valve offset, flame formation time and gas pressure
+- Decoded fault memory
 
 ## Source and Research References
 
