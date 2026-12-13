@@ -220,6 +220,21 @@ backward compatibility with existing unique IDs, dashboards, and automations.
 | `vorlaufsoll_aktuell` | Current flow target temperature | `0x2559` | `0x02` | `2` | × `0.1 °C` | Confirmed |
 | `vorlaufisttemperatur` | Current flow temperature | `0x2507` | `0x02` | `2` | × `0.1 °C` | Confirmed |
 
+### Read-only HK1 temperature limits
+
+These three HK1 registers need a one-byte numeric GET (`request_vs=1`).
+The reply must carry two bytes (`vs=2`) at the same MI/MX/OX/OS.
+[#12](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/pull/12) reports two
+matching reads per setting on a WTC-GW 15-B. Each value is signed × 0.1 °C.
+
+| Setting | Address | Raw | Display |
+|---|---|---|---|
+| Minimum flow target | `02/00/251B/02` | 150 | 15.0 °C |
+| Maximum flow target | `02/00/251C/02` | 800 | 80.0 °C |
+| Summer/winter switching temperature | `02/00/257B/02` | 160 | 16.0 °C |
+
+The existing changeover state remains at `02/00/2582/02`.
+
 ### Heating-Circuit Target Operating Mode Mapping
 
 | Raw value | Display value |

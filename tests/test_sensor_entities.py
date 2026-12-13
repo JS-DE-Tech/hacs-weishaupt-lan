@@ -852,6 +852,43 @@ class SensorEntityTests(unittest.IsolatedAsyncioTestCase):
         ):
             self.assertFalse(sensor_by_key(key).entity_registry_enabled_default)
 
+    def test_hk1_target_limits_and_changeover_temperature(self) -> None:
+        samples = {
+            "sg_vorlaufsolltemperatur_minimal_hk1": (
+                0x251B, 2, const.UnitOfTemperature.CELSIUS, [(150, 15.0), (0, 0.0)],
+            ),
+            "sg_vorlaufsolltemperatur_maximal_hk1": (
+                0x251C, 2, const.UnitOfTemperature.CELSIUS, [(800, 80.0)],
+            ),
+            "sg_sowi_umschalttemperatur_hk1": (
+                0x257B, 2, const.UnitOfTemperature.CELSIUS, [(160, 16.0)],
+            ),
+        }
+        polled = heating_circuits.build_polled_sensor_definitions(
+            heating_circuits.build_sensor_definitions([1, 2, 3], {"system"})
+        )
+        for key, (ox, vs, unit, values) in samples.items():
+            with self.subTest(key=key):
+                definition = sensor_by_key(key)
+                self.assertEqual(
+                    (definition.mi, definition.mx, definition.ox, definition.os, definition.vs),
+                    (0x02, 0x00, ox, 0x02, vs),
+                )
+                self.assertEqual(definition.request_vs, 1)
+                self.assertEqual(definition.unit, unit)
+                self.assertEqual(heating_circuits.device_suffix_for_sensor(definition), "hk1")
+                self.assertEqual(polled.count(definition), 1)
+                self.assertNotIn(key, heating_circuits.NUMBER_SENSOR_KEYS)
+                self.assertFalse(heating_circuits.is_writable_operating_mode_definition(definition))
+                for raw, expected in values:
+                    data = {key: {"value_int": raw, "value_hex": f"{raw:0{vs * 2}x}"}}
+                    entity = sensor.WeishauptSensorEntity(
+                        SimpleNamespace(data=data), definition, SimpleNamespace(entry_id="entry-123")
+                    )
+                    self.assertTrue(entity.available)
+                    self.assertEqual(entity.native_value, expected)
+                    self.assertEqual(entity._attr_unique_id, f"entry-123_{key}")
+
     def test_network_values_render_on_network_device(self) -> None:
         """Network diagnostics should decode static values and use their own device."""
         ip_def = next(
