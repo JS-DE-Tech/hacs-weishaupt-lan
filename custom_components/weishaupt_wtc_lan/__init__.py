@@ -98,10 +98,6 @@ DEFAULT_ENABLED_SENSOR_KEYS = {
     "network_gateway",
     "network_dns_server",
 }
-STALE_READONLY_OPERATING_MODE_SENSOR_KEYS = {
-    "hk_betriebsart_vorgabe",
-    "hk3_betriebsart_vorgabe",
-}
 
 
 async def _async_detect_device_group(
@@ -744,27 +740,6 @@ async def _async_reenable_integration_default_entities(
             entry_obj.disabled_by = None
 
 
-async def _async_cleanup_stale_readonly_operating_mode_sensors(
-    hass: HomeAssistant,
-    entry: ConfigEntry,
-) -> None:
-    """Remove stale read-only HK2/HK3 operating-mode target sensor entities."""
-    entity_registry = er.async_get(hass)
-    for key in STALE_READONLY_OPERATING_MODE_SENSOR_KEYS:
-        entity_id = _entity_id_for_unique_id(
-            entity_registry,
-            "sensor",
-            f"{entry.entry_id}_{key}",
-        )
-        if entity_id is None:
-            continue
-        entry_obj = _entity_registry_entry(entity_registry, entity_id)
-        if entry_obj is not None and getattr(entry_obj, "config_entry_id", entry.entry_id) != entry.entry_id:
-            continue
-        _LOGGER.debug("Removing stale read-only operating-mode sensor %s", entity_id)
-        entity_registry.async_remove(entity_id)
-
-
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Weishaupt WTC from a config entry."""
     host = entry.data[CONF_HOST]
@@ -987,7 +962,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         entry,
         inactive_suffixes,
     )
-    await _async_cleanup_stale_readonly_operating_mode_sensors(hass, entry)
     await _async_reenable_integration_default_entities(
         hass,
         entry,

@@ -1336,40 +1336,45 @@ class IntegrationHelperTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(entries[0].disabled_by)
         self.assertEqual(entries[1].disabled_by, "user")
 
-    async def test_cleanup_stale_readonly_hk_setpoint_sensors_only(self) -> None:
-        """Stale HK2/HK3 read-only setpoint sensors should be removed safely."""
+    async def test_setup_preserves_legacy_hk_sensors_and_user_names(self) -> None:
+        """Even obsolete HK2/HK3 sensor records belong to the user."""
         entries = [
             SimpleNamespace(
-                entity_id="sensor.hk2_duplicate",
-                unique_id="entry-123_hk_betriebsart_vorgabe",
-                config_entry_id="entry-123",
-                domain="sensor",
-                platform="weishaupt_wtc_lan",
-            ),
-            SimpleNamespace(
-                entity_id="select.hk2",
-                unique_id="entry-123_hk_betriebsart_vorgabe_select",
-                config_entry_id="entry-123",
-                domain="select",
-                platform="weishaupt_wtc_lan",
-            ),
-            SimpleNamespace(
-                entity_id="sensor.other",
-                unique_id="entry-123_hk_betriebsart_aktuell",
-                config_entry_id="entry-123",
-                domain="sensor",
-                platform="weishaupt_wtc_lan",
-            ),
+                entity_id=f"sensor.my_{key}", unique_id=f"entry-123_{key}",
+                config_entry_id="entry-123", domain="sensor",
+                platform=integration.DOMAIN, name=f"My {key}", disabled_by="user",
+            )
+            for key in ("hk_betriebsart_vorgabe", "hk3_betriebsart_vorgabe")
         ]
-        entity_registry = EntityRegistry(entries)
-        integration.er.async_get = lambda hass: entity_registry
-
-        await integration._async_cleanup_stale_readonly_operating_mode_sensors(
-            object(),
-            SimpleNamespace(entry_id="entry-123"),
+        registry = EntityRegistry(entries)
+        before = [vars(item).copy() for item in entries]
+        hass = SimpleNamespace(
+            data={}, config_entries=SimpleNamespace(async_forward_entry_setups=AsyncMock())
         )
-
-        self.assertEqual(entity_registry.removed, ["sensor.hk2_duplicate"])
+        entry = SimpleNamespace(
+            entry_id="entry-123", options={},
+            data={"host": "test", "username": "u", "password": "p"},
+        )
+        client = SimpleNamespace(
+            test_connection=AsyncMock(return_value=True),
+            fetch_systable_csv=AsyncMock(return_value=None),
+            read_parameters=AsyncMock(return_value={}),
+        )
+        with (
+            patch.object(integration, "WeishauptApiClient", return_value=client),
+            patch.object(integration, "async_get_clientsession", return_value=None),
+            patch.object(integration.er, "async_get", return_value=registry, create=True),
+            patch.object(integration, "_require_known_device_response"),
+            patch.object(integration, "_async_detect_heating_circuit", return_value=integration.ProbeStatus.PRESENT),
+            patch.object(integration, "_async_detect_device_group", return_value=integration.ProbeStatus.PRESENT),
+            patch.object(integration, "_async_probe_network_sensors", return_value=([], {})),
+            patch.object(integration, "_async_register_services"),
+            patch.object(integration.WeishauptDataUpdateCoordinator, "async_config_entry_first_refresh", new=AsyncMock(), create=True),
+        ):
+            self.assertTrue(await integration.async_setup_entry(hass, entry))
+        self.assertEqual(registry.removed, [])
+        self.assertEqual(registry.updated, [])
+        self.assertEqual([vars(item) for item in registry.entries], before)
 
 
 if __name__ == "__main__":
