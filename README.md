@@ -341,8 +341,23 @@ The Systemgerät device contains system-wide values:
 - upper and lower buffer-storage temperatures
 - selected cascade values
 - CANopen error/warning diagnostic block
-- combined date/time value
 - separate diagnostic device date and clock-time values
+- optional device timestamp and clock drift (both disabled by default)
+
+The SG clock is interpreted in the Home Assistant time zone. Clock sensors
+require all five components from one refresh. A poll spanning local midnight,
+an offset change or more than 60 seconds is discarded for clock purposes.
+Ambiguous and nonexistent local times are unavailable. Other failed batches
+do not invalidate a complete sample.
+
+`sg_device_clock_drift` compares the device time with the midpoint of the
+refresh rounded down to the minute. A positive value means the device is
+ahead. The unit is seconds, with one-minute resolution. Polling latency can
+account for a one-minute difference. No extra reads or clock writes are sent.
+
+The clock tests use the IANA time zone database. On Windows, install
+`tzdata` in the test environment or point `PYTHONTZPATH` to an existing
+zoneinfo directory.
 
 `Datum Anlage` and `Uhrzeit Anlage` are derived from the existing raw
 Systemgeraet date/time component registers and are enabled by default. The raw

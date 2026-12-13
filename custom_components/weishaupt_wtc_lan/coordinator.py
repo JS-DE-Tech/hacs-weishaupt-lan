@@ -18,6 +18,7 @@ from .api import (
     WeishauptApiError,
     WeishauptConnectionError,
 )
+from .clock import CLOCK_DATA_KEYS, clock_from_poll
 from .const import CMD_RESPONSE
 from .const import DOMAIN, DEFAULT_SCAN_INTERVAL, MIN_SCAN_INTERVAL, MAX_SCAN_INTERVAL
 from .heating_circuits import build_polled_sensor_definitions
@@ -292,6 +293,8 @@ class WeishauptDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
         self._last_good_dynamic_data[queued.key] = data
         updated = {**(getattr(self, "data", None) or {}), queued.key: data}
+        for key in CLOCK_DATA_KEYS:
+            updated.pop(key, None)
         set_updated_data = getattr(self, "async_set_updated_data", None)
         if set_updated_data is not None:
             set_updated_data(updated)
@@ -316,7 +319,8 @@ class WeishauptDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Return static data plus the last good dynamic values."""
         if self._last_good_dynamic_data:
             return {**self.static_data, **self._last_good_dynamic_data}
-        return dict(getattr(self, "data", None) or self.static_data)
+        cached = getattr(self, "data", None) or self.static_data
+        return {key: value for key, value in cached.items() if key not in CLOCK_DATA_KEYS}
 
     async def async_refresh_network_diagnostics(
         self,
@@ -400,7 +404,9 @@ class WeishauptDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
 
         try:
+            started = datetime.now(timezone.utc)
             results = await self.client.read_parameters(params)
+            finished = datetime.now(timezone.utc)
         except WeishauptConnectionError as err:
             raise UpdateFailed(f"Connection error: {err}") from err
         except WeishauptApiError as err:
@@ -412,7 +418,13 @@ class WeishauptDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "Weishaupt refresh completed with %s failed read batch(es); retaining last good values where available",
                 failed_batches,
             )
-        self._last_good_dynamic_data.update(results)
+        # Cached values are useful for heating measurements, but mixing two
+        # clock samples can change the date or create a fictitious offset.
+        self._last_good_dynamic_data.update(
+            (key, value) for key, value in results.items() if key not in CLOCK_DATA_KEYS
+        )
+        config = getattr(self.hass, "config", None)
+        clock = clock_from_poll(results, started, finished, getattr(config, "time_zone", None))
 
         definitions_by_key = {
             sensor_def.key: sensor_def for sensor_def in self.polled_sensor_definitions
@@ -446,4 +458,4 @@ class WeishauptDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 data.get("value_int"),
             )
 
-        return {**self.static_data, **self._last_good_dynamic_data}
+        return {**self.static_data, **self._last_good_dynamic_data, **clock}

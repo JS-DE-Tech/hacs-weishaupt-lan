@@ -13,6 +13,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .clock import DRIFT_KEY, TIMESTAMP_KEY
 from .const import DOMAIN, EXPERIMENTAL_WTC_DEVICE_SUFFIX, NETWORK_DEVICE_SUFFIX
 from .coordinator import WeishauptDataUpdateCoordinator
 from .heating_circuits import (
@@ -26,7 +27,6 @@ from .heating_circuits import (
 from .parsing import (
     build_device_clock_time,
     build_device_date,
-    build_device_time_iso,
     decode_fault_status,
     decode_fault_status_attributes,
     decode_ipv4,
@@ -81,7 +81,6 @@ DEVICE_TIME_KEYS = [
     "sg_uhrzeit_stunden",
     "sg_uhrzeit_minuten",
 ]
-DEVICE_TIMESTAMP_KEYS = DEVICE_TIME_KEYS + DEVICE_DATE_KEYS
 NETWORK_IPV4_SENSOR_KEYS = {
     "network_ip_address",
     "network_subnet_mask",
@@ -341,31 +340,10 @@ class WeishauptSensorEntity(
     @property
     def available(self) -> bool:
         """Return True if the sensor data is available."""
-        if self._sensor_def.key == "sg_device_time":
-            required_keys = DEVICE_TIMESTAMP_KEYS
-            return (
-                super().available
-                and self.coordinator.data is not None
-                and all(key in self.coordinator.data for key in required_keys)
-            )
-        if self._sensor_def.key == "sg_device_date":
-            return (
-                super().available
-                and self.coordinator.data is not None
-                and all(key in self.coordinator.data for key in DEVICE_DATE_KEYS)
-                and build_device_date(self._device_component_values(DEVICE_DATE_KEYS))
-                is not None
-            )
-        if self._sensor_def.key == "sg_device_clock_time":
-            return (
-                super().available
-                and self.coordinator.data is not None
-                and all(key in self.coordinator.data for key in DEVICE_TIME_KEYS)
-                and build_device_clock_time(
-                    self._device_component_values(DEVICE_TIME_KEYS)
-                )
-                is not None
-            )
+        if self._sensor_def.key in (
+            TIMESTAMP_KEY, DRIFT_KEY, "sg_device_date", "sg_device_clock_time",
+        ):
+            return super().available and self.native_value is not None
         if self._sensor_def.key in NETWORK_STRING_SENSOR_KEYS:
             return (
                 super().available
@@ -417,11 +395,10 @@ class WeishauptSensorEntity(
         if sensor_def.key in CONFIRMED_WTC_REGISTERS_BY_KEY and not self.available:
             return None
 
-        # Special handling for the consolidated device time sensor
-        if sensor_def.key == "sg_device_time":
-            return build_device_time_iso(
-                self._device_component_values(DEVICE_TIMESTAMP_KEYS)
-            )
+        if sensor_def.key == TIMESTAMP_KEY:
+            return self.coordinator.data.get(TIMESTAMP_KEY, {}).get("timestamp")
+        if sensor_def.key == DRIFT_KEY:
+            return self.coordinator.data.get(DRIFT_KEY, {}).get("value_int")
         if sensor_def.key == "sg_device_date":
             return build_device_date(self._device_component_values(DEVICE_DATE_KEYS))
         if sensor_def.key == "sg_device_clock_time":
@@ -487,6 +464,9 @@ class WeishauptSensorEntity(
             "modbus_register": self._sensor_def.modbus_reg,
             "device_group": self._sensor_def.group.value,
         }
+
+        if self._sensor_def.key in (TIMESTAMP_KEY, DRIFT_KEY):
+            return attrs
 
         if self._sensor_def.key in CONFIRMED_WTC_REGISTERS_BY_KEY:
             attrs["confidence"] = "confirmed"

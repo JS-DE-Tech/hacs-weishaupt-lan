@@ -465,6 +465,8 @@ the existing raw Systemgeraet components:
 |---|---|---|
 | `sg_device_date` | `sg_datum_tag`, `sg_datum_monat`, `sg_datum_jahr` | `DD.MM.YYYY` |
 | `sg_device_clock_time` | `sg_uhrzeit_stunden`, `sg_uhrzeit_minuten` | `HH:MM` |
+| `sg_device_time` | All five fresh date and time components | Timezone-aware timestamp |
+| `sg_device_clock_drift` | Device timestamp minus poll midpoint, rounded down to the minute | Signed seconds |
 
 Validated date field order on tested hardware:
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import copy
 import itertools
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 import sys
@@ -706,6 +707,10 @@ class SensorEntityTests(unittest.IsolatedAsyncioTestCase):
             sensor_def=sensor_by_key("sg_device_clock_time"),
             entry=entry,
         )
+        from custom_components.weishaupt_wtc_lan.clock import clock_from_poll
+
+        now = datetime(2026, 6, 11, 20, 26, tzinfo=timezone.utc)
+        coordinator.data = clock_from_poll(coordinator.data, now, now, "Europe/Berlin")
         timestamp_entity = sensor.WeishauptSensorEntity(
             coordinator=coordinator,
             sensor_def=sensor_by_key("sg_device_time"),
@@ -714,7 +719,18 @@ class SensorEntityTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(date_entity.native_value, "11.06.2026")
         self.assertEqual(clock_entity.native_value, "22:26")
-        self.assertEqual(timestamp_entity.native_value, "2026-06-11T22:26:00+00:00")
+        self.assertTrue(timestamp_entity.available)
+        self.assertIsInstance(timestamp_entity.native_value, datetime)
+        self.assertEqual(timestamp_entity.native_value.isoformat(), "2026-06-11T22:26:00+02:00")
+        self.assertEqual(timestamp_entity._attr_unique_id, "entry-123_sg_device_time")
+        drift = sensor.WeishauptSensorEntity(coordinator, sensor_by_key("sg_device_clock_drift"), entry)
+        self.assertFalse(drift._attr_entity_registry_enabled_default)
+        self.assertTrue(drift.available)
+        self.assertEqual(drift.native_value, 0)
+        coordinator.data = {}
+        for entity in (date_entity, clock_entity, timestamp_entity, drift):
+            self.assertFalse(entity.available)
+            self.assertIsNone(entity.native_value)
 
     def test_invalid_derived_date_is_unavailable(self) -> None:
         """Invalid component combinations should make the derived date unavailable."""
