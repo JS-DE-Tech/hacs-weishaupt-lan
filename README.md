@@ -17,6 +17,21 @@ communicates directly with the Weishaupt system device (SG) over the local LAN
 and reads heating data through the CanApiJson JSON interface. No cloud
 connection is required.
 
+## Example Home Assistant Dashboard
+
+This custom dashboard uses Weishaupt WTC LAN entities to show boiler and
+hot water temperatures, heat output and pump activity alongside a diagram
+of the heating circuits.
+
+<a href="docs/images/home-assistant-dashboard.png">
+  <img src="docs/images/home-assistant-dashboard.png"
+       alt="Home Assistant dashboard showing a WTC-GW 25-B boiler, hot water tank and three heating circuits. Open the full-size screenshot."
+       width="480">
+</a>
+
+The dashboard and its “NOT AUS” button are not part of the integration.
+Some readings and controls may require additional sensors or automations.
+
 > [!WARNING]
 > Use this integration at your own risk. Some entities can write values to the heating system. Always verify changes directly on your installation.
 
