@@ -11,7 +11,7 @@ The purpose of this file is to separate:
 
 ## Safety and Protocol Notes
 
-All values documented here were obtained using read-only CanApiJson requests.
+Register discovery uses read-only CanApiJson requests. The hot-water mode entry also includes a contributor-reported switching test.
 
 ```text
 CM = 0x01  GET numeric value

@@ -2,8 +2,24 @@
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-13
+
+### Added
+- Twelve read-only HK1 sensors for heating curve, limits, building and efficiency settings (#9–#13).
+- Burner target in %, electrical pump power in W and nine opt-in WTC read-only diagnostics (#14).
+- Optional device clock drift with minute resolution and no extra clock requests (#18).
+- A persistent hot-water switch, disabled by default, with a preflight read, acknowledgement, delayed readback and error reporting (#20).
+
+### Changed
+- Limit numeric polling to five frames per batch while retaining saved intervals and 300 ms spacing (#19).
+- Support different numeric GET and response lengths and preserve valid zeros (#12, #14).
+- Use the Home Assistant time zone and fresh device clock components (#18).
+
 ### Fixed
-- Correct the swapped WTC flue-gas and return temperature readings (#17). Existing entity IDs and unique IDs stay the same. Home Assistant history recorded before this fix still contains the swapped readings.
+- Preserve legacy HK2/HK3 sensor registry entries on reload. Existing sensor names and unique IDs are retained.
+- Correct the swapped WTC flue-gas and return temperature readings (#17). Historical states retain the previous mapping.
+
+See the [upgrade and field validation guide](docs/release-0.6.0.md).
 
 ## 0.5.1 - 2026-11-23
 

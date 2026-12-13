@@ -20,6 +20,16 @@ connection is required.
 > [!WARNING]
 > Use this integration at your own risk. Some entities can write values to the heating system. Always verify changes directly on your installation.
 
+## Version 0.6.0
+
+Existing sensor names and unique IDs stay unchanged. **WTC Abgastemperatur**
+and **WTC Rücklauftemperatur** now use the correct registers. Review automations
+that previously compensated for the swapped values. Historical states are unchanged.
+
+This release adds up to 25 entities, including 12 HK1 settings, two boiler
+readings, optional clock drift, nine opt-in WTC diagnostics and a persistent
+hot-water switch. See the [upgrade and validation guide](docs/release-0.6.0.md).
+
 ## Disclaimer
 
 This is an independent, community-developed integration with no affiliation to Weishaupt GmbH.
@@ -224,7 +234,8 @@ state mirrors are not fabricated until a real device poll confirms them.
 
 If a later dynamic read batch times out or returns no data, previously valid
 dynamic values are preserved. This avoids unrelated entities becoming
-unavailable because one batch failed temporarily.
+unavailable because one batch failed temporarily. A missing hot-water mode
+makes the new switch unavailable. Device clock readings also require fresh data.
 
 ## Optional Experimental WTC Diagnostics
 
@@ -326,7 +337,7 @@ Observed example from a real installation:
 
 External heating circuits are only created when the corresponding CanApiJson module returns plausible responses.
 
-Optional modules such as Solar are only created when inventory detection and setup-time probing indicate that the module is actually present. If a previously created optional module is no longer present, stale integration-owned devices can be cleaned up.
+Optional modules such as Solar are only created when inventory detection and setup-time probing indicate that the module is actually present. Registry entries are retained when a device stops responding.
 
 ## Devices and Entities
 
@@ -450,7 +461,10 @@ Entities include:
 - hot-water pump status
 - permanent hot-water on/off switch (Betriebsart Warmwasser, MI `0x03` / OX `0x2520` / OS `0x02`, 1 = Ein, 2 = Aus)
 
-The on/off switch uses the same address as kraiz/hassio-weishaupt. It was verified on a WTC-GB 15-B: the register reads 2 while hot water is switched off at the display, and switching it from Home Assistant turns hot water on and off as shown on the display.
+The persistent switch is disabled by default. A contributor verified the mode
+register on a WTC-GB 15-B. The switch checks the current mode before sending a
+command and waits for an acknowledgement and delayed readback. See the
+[hot-water switch guide](docs/release-0.6.0.md#persistent-hot-water-switch).
 
 The existing hot-water push register is a one-shot action and must not be used as a permanent on/off switch.
 
@@ -589,8 +603,8 @@ The Systemgeraet also exposes `Systembetriebsart aktuell`, a read-only mirror
 sensor derived from the same confirmed `sg_systembetriebsart` coordinator data.
 It does not add another protocol read.
 
-Redundant read-only HK2/HK3 operating-mode target sensors are removed on reload;
-the writable HK1/HK2/HK3 selects and distinct actual-state sensors remain.
+Legacy HK2/HK3 operating-mode target sensor records are retained on reload.
+The writable HK1/HK2/HK3 selects and distinct actual-state sensors remain.
 
 ### Write Validation
 
