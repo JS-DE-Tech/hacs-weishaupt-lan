@@ -549,6 +549,30 @@ class SensorEntityTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(entity.native_value, expected)
                     self.assertEqual(entity.device_info["identifiers"], {("weishaupt_wtc_lan", f"test_{suffix}")})
 
+    def test_hk1_parallel_shift_is_read_only(self) -> None:
+        definition = sensor_by_key("sg_heizkurve_parallelverschiebung_hk1")
+        self.assertEqual(
+            (definition.mi, definition.mx, definition.ox, definition.os, definition.vs),
+            (0x02, 0x00, 0x25AD, 0x02, 2),
+        )
+        self.assertTrue(definition.signed)
+        self.assertEqual(definition.unit, "K")
+        self.assertEqual(heating_circuits.device_suffix_for_sensor(definition), "hk1")
+        self.assertNotIn(definition.key, heating_circuits.NUMBER_SENSOR_KEYS)
+        self.assertFalse(heating_circuits.is_writable_operating_mode_definition(definition))
+        polled = heating_circuits.build_polled_sensor_definitions(
+            heating_circuits.build_sensor_definitions([1, 2, 3], {"system"})
+        )
+        self.assertEqual(polled.count(definition), 1)
+        for raw, expected in ((85, 8.5), (90, 9.0), (0, 0.0), (80, 8.0), (0xFFFB, -0.5)):
+            entity = sensor.WeishauptSensorEntity(
+                SimpleNamespace(data={definition.key: {"value_int": raw, "value_hex": f"{raw:04x}"}}),
+                definition,
+                SimpleNamespace(entry_id="entry-123"),
+            )
+            self.assertEqual(entity.native_value, expected)
+            self.assertEqual(entity._attr_unique_id, "entry-123_sg_heizkurve_parallelverschiebung_hk1")
+
     def test_hk_candidates_follow_detected_circuits(self) -> None:
         """No HK1 diagnostics or confirmed HK2 mixers on an HK3-only installation."""
         definitions = heating_circuits.build_sensor_definitions(

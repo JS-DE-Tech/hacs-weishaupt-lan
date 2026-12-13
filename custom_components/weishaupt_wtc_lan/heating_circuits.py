@@ -65,6 +65,7 @@ HK1_SENSOR_KEYS = {
     "sg_betriebsart_hk1_aktuell",
     "sg_status_hk1",
     "sg_raumsolltemperatur_komfort",
+    "sg_heizkurve_parallelverschiebung_hk1",
     "sg_raumsolltemperatur_normal",
     "sg_raumsolltemperatur_absenk",
     "sg_raumsolltemperatur_aktuell",

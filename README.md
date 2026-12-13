@@ -383,6 +383,11 @@ MI = 0x02
 MX = 0x00
 ```
 
+The read-only heating curve parallel shift uses `02/00/25AD/02` (signed,
+two bytes, × 0.1 K). [#10](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/pull/10)
+reports a display comparison of 8.5 → 8.0 → 8.5 K on a WTC-GW 15-B.
+Negative offsets have only been tested in software.
+
 Entities include:
 
 - operating mode: configured and current
