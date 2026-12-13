@@ -259,6 +259,54 @@ SG_SENSORS: list[WeishauptSensorDefinition] = [
         icon="mdi:thermostat",
         value_map=BETRIEBSART_VORGABE_MAP,
     ),
+    # HK1 outdoor temperature level raise (read-only)
+    # Raw -200 = -20.0 °C, observed as "Aus" on controller.
+    WeishauptSensorDefinition(
+        key="sg_niveauanhebung_aussentemperatur_hk1",
+        name="Niveauanhebung Außentemperatur HK1",
+        mi=0x02,
+        mx=0x00,
+        ox=0x2581,
+        os=0x02,
+        vs=2,
+        group=WeishauptDeviceGroup.SG,
+        modbus_reg="",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        unit=UnitOfTemperature.CELSIUS,
+        scale=0.1,
+        signed=True,
+        icon="mdi:thermometer-chevron-up",
+    ),
+
+    # HK1 domestic hot water priority (read-only)
+    WeishauptSensorDefinition(
+        key="sg_warmwasserprioritaet_hk1",
+        name="Warmwasserpriorität HK1",
+        mi=0x02,
+        mx=0x00,
+        ox=0x2537,
+        os=0x02,
+        vs=1,
+        group=WeishauptDeviceGroup.SG,
+        modbus_reg="",
+        value_map={0: "Vorrang"},
+        icon="mdi:water-boiler",
+    ),
+
+    # HK1 room-temperature heating limit enable (read-only)
+    WeishauptSensorDefinition(
+        key="sg_raumsolltemperatur_heizgrenze_hk1",
+        name="Raumsolltemperatur Heizgrenze HK1",
+        mi=0x02,
+        mx=0x00,
+        ox=0x257C,
+        os=0x02,
+        vs=1,
+        group=WeishauptDeviceGroup.SG,
+        modbus_reg="",
+        value_map={1: "Ein"},
+        icon="mdi:thermostat",
+    ),
     WeishauptSensorDefinition(
         key="sg_sowi_umschaltung_hk1",
         name="So/Wi Umschaltung HK1",

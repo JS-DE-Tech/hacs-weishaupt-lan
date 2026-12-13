@@ -235,6 +235,19 @@ matching reads per setting on a WTC-GW 15-B. Each value is signed × 0.1 °C.
 
 The existing changeover state remains at `02/00/2582/02`.
 
+### Read-only HK1 efficiency settings
+
+[#13](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/pull/13) adds three
+display comparisons on one WTC-GW 15-B. Unverified codes are shown as
+`Unknown (n)`. The outdoor threshold remains numeric even where the display
+showed "Aus" at −20.0 °C.
+
+| Setting | Address | Size | Observed value |
+|---|---|---|---|
+| Outdoor level raise threshold | `02/00/2581/02` | 2 signed bytes × 0.1 °C | −200 → −20.0 °C |
+| Domestic hot water priority | `02/00/2537/02` | 1 byte | 0 = Vorrang |
+| Room target heating limit | `02/00/257C/02` | 1 byte | 1 = Ein |
+
 ### Heating-Circuit Target Operating Mode Mapping
 
 | Raw value | Display value |

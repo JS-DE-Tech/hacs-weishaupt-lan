@@ -1018,6 +1018,42 @@ class SensorEntityTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(entity.available)
         self.assertEqual(entity.native_value, "Sommer")
 
+    def test_hk1_efficiency_settings(self) -> None:
+        samples = {
+            "sg_niveauanhebung_aussentemperatur_hk1": (
+                0x2581, 2, const.UnitOfTemperature.CELSIUS, [(0xFF38, -20.0), (0, 0.0)],
+            ),
+            "sg_warmwasserprioritaet_hk1": (
+                0x2537, 1, None, [(0, "Vorrang"), (1, "Unknown (1)"), (2, "Unknown (2)")],
+            ),
+            "sg_raumsolltemperatur_heizgrenze_hk1": (
+                0x257C, 1, None, [(1, "Ein"), (0, "Unknown (0)")],
+            ),
+        }
+        polled = heating_circuits.build_polled_sensor_definitions(
+            heating_circuits.build_sensor_definitions([1, 2, 3], {"system"})
+        )
+        for key, (ox, vs, unit, values) in samples.items():
+            with self.subTest(key=key):
+                definition = sensor_by_key(key)
+                self.assertEqual(
+                    (definition.mi, definition.mx, definition.ox, definition.os, definition.vs),
+                    (0x02, 0x00, ox, 0x02, vs),
+                )
+                self.assertEqual(definition.unit, unit)
+                self.assertEqual(heating_circuits.device_suffix_for_sensor(definition), "hk1")
+                self.assertEqual(polled.count(definition), 1)
+                self.assertNotIn(key, heating_circuits.NUMBER_SENSOR_KEYS)
+                self.assertFalse(heating_circuits.is_writable_operating_mode_definition(definition))
+                for raw, expected in values:
+                    data = {key: {"value_int": raw, "value_hex": f"{raw:0{vs * 2}x}"}}
+                    entity = sensor.WeishauptSensorEntity(
+                        SimpleNamespace(data=data), definition, SimpleNamespace(entry_id="entry-123")
+                    )
+                    self.assertTrue(entity.available)
+                    self.assertEqual(entity.native_value, expected)
+                    self.assertEqual(entity._attr_unique_id, f"entry-123_{key}")
+
     def test_experimental_zero_is_valid_and_sentinel_is_unavailable(self) -> None:
         """Raw zero should remain valid while sentinel values are unavailable."""
         zero_register = next(
