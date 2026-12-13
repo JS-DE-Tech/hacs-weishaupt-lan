@@ -13,11 +13,13 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .clock import DRIFT_KEY, TIMESTAMP_KEY
 from .const import DOMAIN, EXPERIMENTAL_WTC_DEVICE_SUFFIX, NETWORK_DEVICE_SUFFIX
 from .coordinator import WeishauptDataUpdateCoordinator
 from .heating_circuits import (
     DEVICE_GROUP_SYSTEM,
     NUMBER_SENSOR_KEYS,
+    SWITCH_SENSOR_KEYS,
     WARM_WATER_SENSOR_KEYS,
     device_suffix_for_sensor,
     heating_circuit_for_sensor,
@@ -26,7 +28,6 @@ from .heating_circuits import (
 from .parsing import (
     build_device_clock_time,
     build_device_date,
-    build_device_time_iso,
     decode_fault_status,
     decode_fault_status_attributes,
     decode_ipv4,
@@ -34,6 +35,7 @@ from .parsing import (
     extract_value_segment,
 )
 from .sensors import (
+    CONFIRMED_WTC_REGISTERS_BY_KEY,
     ExperimentalWtcRegister,
     WeishauptDeviceGroup,
     WeishauptSensorDefinition,
@@ -80,7 +82,6 @@ DEVICE_TIME_KEYS = [
     "sg_uhrzeit_stunden",
     "sg_uhrzeit_minuten",
 ]
-DEVICE_TIMESTAMP_KEYS = DEVICE_TIME_KEYS + DEVICE_DATE_KEYS
 NETWORK_IPV4_SENSOR_KEYS = {
     "network_ip_address",
     "network_subnet_mask",
@@ -231,7 +232,8 @@ async def async_setup_entry(
         # Skip creating read-only sensors when writable entities exist.
         if (
             is_writable_operating_mode_definition(sensor_def)
-            or sensor_def.key in (NUMBER_SENSOR_KEYS | {"sg_warmwasser_push"})
+            or sensor_def.key
+            in (NUMBER_SENSOR_KEYS | SWITCH_SENSOR_KEYS | {"sg_warmwasser_push"})
         ):
             continue
 
@@ -340,31 +342,10 @@ class WeishauptSensorEntity(
     @property
     def available(self) -> bool:
         """Return True if the sensor data is available."""
-        if self._sensor_def.key == "sg_device_time":
-            required_keys = DEVICE_TIMESTAMP_KEYS
-            return (
-                super().available
-                and self.coordinator.data is not None
-                and all(key in self.coordinator.data for key in required_keys)
-            )
-        if self._sensor_def.key == "sg_device_date":
-            return (
-                super().available
-                and self.coordinator.data is not None
-                and all(key in self.coordinator.data for key in DEVICE_DATE_KEYS)
-                and build_device_date(self._device_component_values(DEVICE_DATE_KEYS))
-                is not None
-            )
-        if self._sensor_def.key == "sg_device_clock_time":
-            return (
-                super().available
-                and self.coordinator.data is not None
-                and all(key in self.coordinator.data for key in DEVICE_TIME_KEYS)
-                and build_device_clock_time(
-                    self._device_component_values(DEVICE_TIME_KEYS)
-                )
-                is not None
-            )
+        if self._sensor_def.key in (
+            TIMESTAMP_KEY, DRIFT_KEY, "sg_device_date", "sg_device_clock_time",
+        ):
+            return super().available and self.native_value is not None
         if self._sensor_def.key in NETWORK_STRING_SENSOR_KEYS:
             return (
                 super().available
@@ -374,6 +355,11 @@ class WeishauptSensorEntity(
                 )
                 is not None
             )
+
+        if register := CONFIRMED_WTC_REGISTERS_BY_KEY.get(self._sensor_def.key):
+            data = (self.coordinator.data or {}).get(register.key)
+            raw = data.get("value_int") if data is not None else None
+            return super().available and raw is not None and raw not in _sentinel_values(register.vs)
 
         data_key = self._sensor_def.source_key or self._sensor_def.key
         return (
@@ -408,12 +394,13 @@ class WeishauptSensorEntity(
             return None
 
         sensor_def = self._sensor_def
+        if sensor_def.key in CONFIRMED_WTC_REGISTERS_BY_KEY and not self.available:
+            return None
 
-        # Special handling for the consolidated device time sensor
-        if sensor_def.key == "sg_device_time":
-            return build_device_time_iso(
-                self._device_component_values(DEVICE_TIMESTAMP_KEYS)
-            )
+        if sensor_def.key == TIMESTAMP_KEY:
+            return self.coordinator.data.get(TIMESTAMP_KEY, {}).get("timestamp")
+        if sensor_def.key == DRIFT_KEY:
+            return self.coordinator.data.get(DRIFT_KEY, {}).get("value_int")
         if sensor_def.key == "sg_device_date":
             return build_device_date(self._device_component_values(DEVICE_DATE_KEYS))
         if sensor_def.key == "sg_device_clock_time":
@@ -480,6 +467,13 @@ class WeishauptSensorEntity(
             "device_group": self._sensor_def.group.value,
         }
 
+        if self._sensor_def.key in (TIMESTAMP_KEY, DRIFT_KEY):
+            return attrs
+
+        if self._sensor_def.key in CONFIRMED_WTC_REGISTERS_BY_KEY:
+            attrs["confidence"] = "confirmed"
+            attrs["confirmation_source"] = "owner, 2026-11-23"
+
         if self._sensor_def.source_key is not None:
             attrs["source_sensor"] = self._sensor_def.source_key
 
@@ -541,6 +535,8 @@ class WeishauptExperimentalWtcSensorEntity(
 
         self._attr_unique_id = f"{entry.entry_id}_{register.key}"
         self._attr_name = register.name
+        if register.native_scale is not None:
+            self._attr_native_unit_of_measurement = register.probable_unit
 
         from homeassistant.helpers.entity import EntityCategory
 
@@ -584,8 +580,8 @@ class WeishauptExperimentalWtcSensorEntity(
         self.async_write_ha_state()
 
     @property
-    def native_value(self) -> int | None:
-        """Return the signed raw value."""
+    def native_value(self) -> int | float | None:
+        """Return the signed raw or explicitly scaled candidate value."""
         if not self.available:
             return None
         data = self._data()
@@ -594,7 +590,13 @@ class WeishauptExperimentalWtcSensorEntity(
         raw_value = data.get("value_int")
         if raw_value is None:
             return None
-        return _signed_value(raw_value, self._register.vs)
+        value = (
+            _signed_value(raw_value, self._register.vs)
+            if self._register.signed else raw_value
+        )
+        if self._register.native_scale is not None:
+            return round(value * self._register.native_scale, 2)
+        return value
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -623,6 +625,8 @@ class WeishauptExperimentalWtcSensorEntity(
             "os": f"0x{self._register.os:02X}",
             "vs": self._register.vs,
             "candidate_hint": self._register.hint,
+            "value_signed": self._register.signed,
+            "native_scale": self._register.native_scale,
             "confidence": self._register.confidence,
             "probable_unit": self._register.probable_unit,
             "probable_scale": self._register.probable_scale,

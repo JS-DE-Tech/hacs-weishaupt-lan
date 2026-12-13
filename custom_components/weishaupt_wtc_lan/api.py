@@ -24,7 +24,8 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 REQUEST_ID = "12345678"
-MAX_PARAMS_PER_REQUEST = 6
+# Some WEM-SG gateways reject otherwise valid reads at N06 (#19).
+MAX_PARAMS_PER_REQUEST = 5
 MIN_REQUEST_GAP_SECONDS = 0.3
 SYSTABLE_PATH = "/sd/systable.csv"
 
@@ -299,8 +300,9 @@ class WeishauptApiClient:
         """Read multiple parameters from the device.
 
         Args:
-            params: List of dicts with keys: mi, mx, ox, os, vs, key
-                    where 'key' is a unique identifier for the parameter.
+            params: Each parameter has mi, mx, ox, os, vs and a unique key.
+                Optional request_vs overrides the GET size and padding only.
+                Matching uses the full address including the expected vs.
 
         Returns:
             Dict mapping key -> parsed response value dict
@@ -317,12 +319,13 @@ class WeishauptApiClient:
             matched_keys: set[str] = set()
 
             for i, param in enumerate(batch):
+                request_vs = param.get("request_vs")
                 vg = build_read_vg(
                     mi=param["mi"],
                     mx=param["mx"],
                     ox=param["ox"],
                     os_val=param["os"],
-                    vs=param["vs"],
+                    vs=param["vs"] if request_vs is None else request_vs,
                 )
                 capi[f"N{i + 1:02d}"] = {"VG": vg}
                 request_vgs[param["key"]] = vg
@@ -352,15 +355,16 @@ class WeishauptApiClient:
                 failed_batches += 1
                 continue
 
-            if "CAPI" not in response:
-                _LOGGER.warning("No CAPI in response: %s", response)
+            if not isinstance(response, dict) or not isinstance(response.get("CAPI"), dict):
+                _LOGGER.warning("Missing or invalid CAPI in response: %s", response)
                 failed_batches += 1
                 continue
 
             response_capi = response["CAPI"]
             for response_key in _response_frame_keys(response_capi):
-                vg_str = response_capi[response_key].get("VG", "")
-                if not vg_str:
+                frame = response_capi[response_key]
+                vg_str = frame.get("VG") if isinstance(frame, dict) else None
+                if not isinstance(vg_str, str) or not vg_str:
                     _LOGGER.debug("No VG in response for %s", response_key)
                     continue
 
@@ -388,6 +392,11 @@ class WeishauptApiClient:
 
                 # Check it's a proper response
                 if parsed["cmd"] == CMD_RESPONSE:
+                    # An empty payload is not a valid zero. Check the actual
+                    # bytes here, leaving string reads and write ACKs alone.
+                    if len(parsed["value_hex"]) != 2 * parsed["vs"]:
+                        _LOGGER.debug("Invalid numeric response length for %s", response_key)
+                        continue
                     param = address_to_param.get(_parsed_address(parsed))
                     if param is None:
                         _LOGGER.debug(

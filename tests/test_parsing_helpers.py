@@ -50,7 +50,7 @@ sys.modules["homeassistant.components.sensor"] = sensor_component
 const = types.ModuleType("homeassistant.const")
 const.PERCENTAGE = "%"
 const.UnitOfEnergy = SimpleNamespace(KILO_WATT_HOUR="kWh")
-const.UnitOfPower = SimpleNamespace(KILO_WATT="kW")
+const.UnitOfPower = SimpleNamespace(KILO_WATT="kW", WATT="W")
 const.UnitOfPressure = SimpleNamespace(BAR="bar")
 const.UnitOfTemperature = SimpleNamespace(CELSIUS="C")
 const.UnitOfTime = SimpleNamespace(HOURS="h")

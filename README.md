@@ -35,6 +35,16 @@ Some readings and controls may require additional sensors or automations.
 > [!WARNING]
 > Use this integration at your own risk. Some entities can write values to the heating system. Always verify changes directly on your installation.
 
+## Version 0.6.0
+
+Existing sensor names and unique IDs stay unchanged. **WTC Abgastemperatur**
+and **WTC Rücklauftemperatur** now use the correct registers. Review automations
+that previously compensated for the swapped values. Historical states are unchanged.
+
+This release adds up to 25 entities, including 12 HK1 settings, two boiler
+readings, optional clock drift, nine opt-in WTC diagnostics and a persistent
+hot-water switch. See the [upgrade and validation guide](docs/release-0.6.0.md).
+
 ## Disclaimer
 
 This is an independent, community-developed integration with no affiliation to Weishaupt GmbH.
@@ -222,7 +232,7 @@ Heating-circuit names are display names only. Entity unique IDs, device identifi
 
 All CanApiJson HTTP requests are serialized through one shared client lock. The
 integration keeps a conservative minimum gap of **300 ms** between completed
-requests and the next request start. Regular read batches remain capped at six
+requests and the next request start. Regular read batches remain capped at five
 VG frames.
 
 Writable select, number, and one-shot button entities are queued centrally in
@@ -239,7 +249,8 @@ state mirrors are not fabricated until a real device poll confirms them.
 
 If a later dynamic read batch times out or returns no data, previously valid
 dynamic values are preserved. This avoids unrelated entities becoming
-unavailable because one batch failed temporarily.
+unavailable because one batch failed temporarily. A missing hot-water mode
+makes the new switch unavailable. Device clock readings also require fresh data.
 
 ## Optional Experimental WTC Diagnostics
 
@@ -267,8 +278,10 @@ Enable extended experimental read-only WTC sensors
 
 This option is also disabled by default and is only evaluated when the curated
 experimental option is enabled. The extended catalog is capped at 100 explicitly
-listed entities and is currently empty because the committed discovery artifacts
-are broad scan outputs, not a defensible curated address list.
+listed entities. Version 0.6.0 adds nine read-only WTC candidates to this
+extended catalog. Only supported registers are exposed. These are separate
+from the nine readings promoted to the regular boiler device in 0.5.1.
+See the [registers and validation limits](docs/release-0.6.0.md).
 
 For correlation work, call the Home Assistant service:
 
@@ -339,7 +352,7 @@ Observed example from a real installation:
 
 External heating circuits are only created when the corresponding CanApiJson module returns plausible responses.
 
-Optional modules such as Solar are only created when inventory detection and setup-time probing indicate that the module is actually present. If a previously created optional module is no longer present, stale integration-owned devices can be cleaned up.
+Optional modules such as Solar are only created when inventory detection and setup-time probing indicate that the module is actually present. Registry entries are retained when a device stops responding.
 
 ## Devices and Entities
 
@@ -356,8 +369,23 @@ The Systemgerät device contains system-wide values:
 - upper and lower buffer-storage temperatures
 - selected cascade values
 - CANopen error/warning diagnostic block
-- combined date/time value
 - separate diagnostic device date and clock-time values
+- optional device timestamp and clock drift (both disabled by default)
+
+The SG clock is interpreted in the Home Assistant time zone. Clock sensors
+require all five components from one refresh. A poll spanning local midnight,
+an offset change or more than 60 seconds is discarded for clock purposes.
+Ambiguous and nonexistent local times are unavailable. Other failed batches
+do not invalidate a complete sample.
+
+`sg_device_clock_drift` compares the device time with the midpoint of the
+refresh rounded down to the minute. A positive value means the device is
+ahead. The unit is seconds, with one-minute resolution. Polling latency can
+account for a one-minute difference. No extra reads or clock writes are sent.
+
+The clock tests use the IANA time zone database. On Windows, install
+`tzdata` in the test environment or point `PYTHONTZPATH` to an existing
+zoneinfo directory.
 
 `Datum Anlage` and `Uhrzeit Anlage` are derived from the existing raw
 Systemgeraet date/time component registers and are enabled by default. The raw
@@ -372,6 +400,9 @@ component entities remain disabled by default. Validated date byte order is:
 ### HK1 — Integrated Heating Circuit
 
 HK1 is exposed as its own logical Home Assistant device.
+The read-only heating curve slope (`02/00/254B/02`, two bytes, unsigned)
+is dimensionless. On a WTC-GW 15-B the author of [#9](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/pull/9)
+matched raw 85 and 90 to 8.5 and 9.0 on the display.
 
 Stable technical addressing:
 
@@ -379,6 +410,11 @@ Stable technical addressing:
 MI = 0x02
 MX = 0x00
 ```
+
+The read-only heating curve parallel shift uses `02/00/25AD/02` (signed,
+two bytes, × 0.1 K). [#10](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/pull/10)
+reports a display comparison of 8.5 → 8.0 → 8.5 K on a WTC-GW 15-B.
+Negative offsets have only been tested in software.
 
 Entities include:
 
@@ -388,6 +424,17 @@ Entities include:
 - room target temperatures: comfort, normal, reduced, current
 - flow target temperatures: comfort, normal, reduced, special level, current
 - current flow temperature
+
+The following read-only HK1 settings were compared with a WTC-GW 15-B
+display in [#11](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/pull/11).
+Other enum values retain their numeric code as `Unknown (n)`.
+
+| HK1 setting | Address | Size | Observed value |
+|---|---|---|---|
+| Flow target heating limit | `02/00/25C7/02` | 2 bytes × 0.1 °C | 8.0 → 7.0 → 8.0 °C |
+| Frost protection outdoor temperature | `02/00/2554/02` | 2 signed bytes × 0.1 °C | 0.0 °C |
+| Heating optimization | `02/00/25A3/02` | 1 byte | 0 = Aus |
+| Building construction | `02/00/256E/02` | 1 byte | 2 = leicht |
 
 ### HK2 and HK3 — External Heating Circuits
 
@@ -427,8 +474,12 @@ Entities include:
 - current hot-water temperature
 - circulation return temperature
 - hot-water pump status
+- permanent hot-water on/off switch (Betriebsart Warmwasser, MI `0x03` / OX `0x2520` / OS `0x02`, 1 = Ein, 2 = Aus)
 
-A permanent domestic-hot-water enable/disable register has not yet been confirmed reliably through the local CanApiJson interface. Therefore, the integration currently does not expose a permanent hot-water on/off switch.
+The persistent switch is disabled by default. A contributor verified the mode
+register on a WTC-GB 15-B. The switch checks the current mode before sending a
+command and waits for an acknowledgement and delayed readback. See the
+[hot-water switch guide](docs/release-0.6.0.md#persistent-hot-water-switch).
 
 The existing hot-water push register is a one-shot action and must not be used as a permanent on/off switch.
 
@@ -466,6 +517,21 @@ The regular WTC boiler device also exposes the empirically confirmed
 counter addresses exist on tested hardware, but the integration uses only
 `09/01/2920/00` and `09/01/2921/00` for these regular entities until the
 resettable-vs-lifetime distinction is verified further.
+
+Two additional read-only measurements from [#14](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/pull/14)
+use the regular WTC refresh. No separate switch or timer is required.
+The configured interval (30–600 seconds, default 30) is retained, including
+an existing 60-second selection.
+
+| Measurement | Address | GET / reply bytes | Sample on one WTC-GW 15-B |
+|---|---|---|---|
+| Burner target output | `07/00/2542/00` | 2 / 2 | 1569 × 0.01 % = 15.69 % |
+| Internal pump electrical power | `09/01/261B/02` | 2 / 1 | 11 W |
+
+The pump command remains a separate percentage at `09/01/2619/02`.
+Fan speed and fan control use the existing sensors. The new keys retain
+the PR's `_kandidat` suffix for registry compatibility. Local display
+comparison and sustained batch testing are pending.
 
 The maintenance values are read-only diagnostics. They were empirically
 confirmed on tested hardware but are not used for reset or write operations.
@@ -552,8 +618,8 @@ The Systemgeraet also exposes `Systembetriebsart aktuell`, a read-only mirror
 sensor derived from the same confirmed `sg_systembetriebsart` coordinator data.
 It does not add another protocol read.
 
-Redundant read-only HK2/HK3 operating-mode target sensors are removed on reload;
-the writable HK1/HK2/HK3 selects and distinct actual-state sensors remain.
+Legacy HK2/HK3 operating-mode target sensor records are retained on reload.
+The writable HK1/HK2/HK3 selects and distinct actual-state sensors remain.
 
 ### Write Validation
 
@@ -572,6 +638,9 @@ Always verify write operations directly on the heating system after changing ope
 ## Confirmed CanApiJson Runtime Registers
 
 The following registers were confirmed through real read-only API responses on tested hardware.
+Manual information menu numbers are cross-referenced to Home Assistant entities
+and CanApiJson addresses in
+[`docs/manual-reference-map.md`](docs/manual-reference-map.md).
 
 | Value | MI | MX | OX | OS | VS | Scaling |
 |---|---:|---:|---:|---:|---:|---|
@@ -580,8 +649,8 @@ The following registers were confirmed through real read-only API responses on t
 | Outdoor temperature | `0x01` | `0x00` | `0x26B1` | `0x02` | `2` | × 0.1 °C |
 | Plate heat exchanger temperature | `0x01` | `0x00` | `0x261F` | `0x02` | `2` | × 0.1 °C |
 | Boiler temperature | `0x07` | `0x00` | `0x2532` | `0x00` | `2` | × 0.1 °C |
-| Flue-gas temperature | `0x07` | `0x00` | `0x2533` | `0x02` | `2` | × 0.1 °C |
-| Return temperature | `0x07` | `0x00` | `0x2537` | `0x00` | `2` | × 0.1 °C |
+| Flue-gas temperature | `0x07` | `0x00` | `0x2537` | `0x00` | `2` | × 0.1 °C |
+| Return temperature | `0x07` | `0x00` | `0x2533` | `0x02` | `2` | × 0.1 °C |
 | Flow target temperature | `0x07` | `0x00` | `0x2545` | `0x00` | `2` | × 0.1 °C |
 | VPT volume flow | `0x09` | `0x01` | `0x2613` | `0x02` | `2` | l/h |
 | System pressure | `0x09` | `0x01` | `0x2614` | `0x02` | `2` | × 0.01 bar |
@@ -620,9 +689,14 @@ The integration uses the Weishaupt CanApiJson protocol, a CAN-bus-like protocol 
 /ajax/CanApiJson.json
 ```
 
-Read requests are sent in batches of up to **six** CanApiJson frames.
+Read requests are sent in batches of up to **five** CanApiJson frames.
 
 Testing on real hardware showed that larger mixed batches may cause individual frames to return `CMD_ERROR`, even when the same registers can be read successfully in smaller batches.
+
+One WEM-SG returned errors at N06 (#19). Five-frame batches avoid that slot
+and may increase the duration of a full refresh. Compare failed batches,
+individual frame errors, fresh values and full cycle times at the same scan
+interval, with the same enabled sensors and equivalent restart conditions.
 
 Valid raw zero values are preserved as measurements. Only known sentinel values are treated as unavailable:
 
@@ -711,15 +785,35 @@ The bundled discovery tools:
 
 - use only read-only CanApiJson GET requests
 - send no SET commands
-- use batches of up to six CanApiJson frames
+- use batches of up to five CanApiJson frames
 - preserve valid raw zero values
 - support checkpoint-based continuation for longer scans
 - export results for offline analysis
 
 
+## Version 0.5.1: confirmed WTC readings and offline-start recovery
+
+Nine readings are now regular read-only sensors under the boiler device: fan speed, fan control, gas-valve control, gas/air ratio, four ionisation readings and internal pump target percentage. They have no EXP label and do not require experimental options. The owner explicitly requested **new regular entity IDs without EXP** for these nine readings. Other existing entity identities are unchanged. Old EXP registry/history records are retained rather than automatically deleted.
+
+If the boiler is switched off during startup, setup now retries automatically and retains registry records instead of deleting unresponsive devices. See [0.5.1 installation and recovery](docs/release-0.5.1.md).
+
+See [confirmed readings and entity identity](docs/confirmed-wtc-readings.md) for the exact registers, confirmation source and migration behavior. The section below describes the already-published 0.5.0 state.
+
+## Version 0.5.0 field-validated additions
+
+Detected HK2 now exposes **Mischerstellung Soll** and **Mischerstellung Ist** as normal read-only percentage sensors. Controller-reported positions were compared with the physical display. HK1/HK3 mixers are not inferred.
+
+HK2/HK3 pump status sensors are added directly to their existing circuit devices without an EXP prefix or opt-in. They show controller-reported state, not an electrical or rotation measurement. ON has been observed; the existing OFF mapping still lacks a matching physical OFF capture. The optional heating-circuit candidate setting exposes the HK1 pump and unconfirmed HK1/HK3 mixer positions as diagnostics. To inspect the eight new combustion candidates, enable both experimental WTC options. They appear on **WTC Experimental Diagnostics**, retain raw-value metadata and use an **EXP** display-name prefix and explicitly remain candidates. Existing unique IDs remain unchanged. These options are off by default and add no writable heating controls.
+
+See [field-validation evidence and limitations](docs/field-validation-0.5.0.md) for addresses, scaling, unsupported readings and the remaining checks. The 0.4.7 device-registry fixes and existing identifiers are retained.
+
 ## Experimental Register Research
 
 Additional read-only WTC, heating-circuit, domestic-hot-water, and diagnostic parameters are currently being investigated.
+
+Experimental candidate sensors can be enabled from the integration options for
+field validation. Candidate sensors are read-only and remain unconfirmed until
+they are correlated against real hardware.
 
 Portal screenshots and structured local discovery scans indicate additional potentially useful values, including:
 

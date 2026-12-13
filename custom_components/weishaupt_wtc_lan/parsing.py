@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Mapping, Any
 
 
@@ -53,51 +53,26 @@ def decode_module_attributes(raw_value: int) -> dict[str, int]:
     }
 
 
-def build_device_time_iso(values: Mapping[str, int]) -> str | None:
-    """Build an ISO timestamp from separate SG time/date component values."""
-    year = values.get("sg_datum_jahr", 0)
-    if year < 100:
-        year += 2000
-
-    try:
-        dt = datetime(
-            year,
-            values.get("sg_datum_monat", 1),
-            values.get("sg_datum_tag", 1),
-            values.get("sg_uhrzeit_stunden", 0),
-            values.get("sg_uhrzeit_minuten", 0),
-            tzinfo=timezone.utc,
-        )
-    except ValueError:
-        return None
-
-    return dt.isoformat()
-
-
-def _device_year(values: Mapping[str, int]) -> int:
-    year = values.get("sg_datum_jahr", 0)
-    if year < 100:
-        year += 2000
-    return year
-
-
 def build_device_date(values: Mapping[str, int]) -> str | None:
     """Build a DD.MM.YYYY date from separate SG date component values."""
     try:
+        year = values["sg_datum_jahr"]
         dt = datetime(
-            _device_year(values),
-            values.get("sg_datum_monat", 1),
-            values.get("sg_datum_tag", 1),
+            2000 + year if year < 100 else year,
+            values["sg_datum_monat"],
+            values["sg_datum_tag"],
         )
-    except ValueError:
+    except (KeyError, TypeError, ValueError, OverflowError):
         return None
     return dt.strftime("%d.%m.%Y")
 
 
 def build_device_clock_time(values: Mapping[str, int]) -> str | None:
     """Build a HH:MM time from separate SG time component values."""
-    hour = values.get("sg_uhrzeit_stunden", 0)
-    minute = values.get("sg_uhrzeit_minuten", 0)
+    hour = values.get("sg_uhrzeit_stunden")
+    minute = values.get("sg_uhrzeit_minuten")
+    if hour is None or minute is None:
+        return None
     if not 0 <= hour <= 23 or not 0 <= minute <= 59:
         return None
     return f"{hour:02d}:{minute:02d}"

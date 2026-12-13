@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +13,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest.mock import AsyncMock, patch
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -71,10 +73,11 @@ const.Platform = SimpleNamespace(
     SELECT="select",
     NUMBER="number",
     BUTTON="button",
+    SWITCH="switch",
 )
 const.PERCENTAGE = "%"
 const.UnitOfEnergy = SimpleNamespace(KILO_WATT_HOUR="kWh")
-const.UnitOfPower = SimpleNamespace(KILO_WATT="kW")
+const.UnitOfPower = SimpleNamespace(KILO_WATT="kW", WATT="W")
 const.UnitOfPressure = SimpleNamespace(BAR="bar")
 const.UnitOfTemperature = SimpleNamespace(CELSIUS="C")
 const.UnitOfTime = SimpleNamespace(HOURS="h")
@@ -109,6 +112,7 @@ class DataUpdateCoordinator:
         return cls
 
     def __init__(self, *args, **kwargs) -> None:
+        self.hass = args[0]
         self.data = None
         self.update_interval = kwargs.get("update_interval")
         self.refresh_calls = 0
@@ -145,6 +149,16 @@ load_module(
     "custom_components.weishaupt_wtc_lan.coordinator",
     PACKAGE_ROOT / "coordinator.py",
 )
+exceptions = types.ModuleType("homeassistant.exceptions")
+
+
+class ConfigEntryNotReady(Exception):
+    pass
+
+
+exceptions.ConfigEntryNotReady = ConfigEntryNotReady
+sys.modules["homeassistant.exceptions"] = exceptions
+
 integration = load_module(
     "custom_components.weishaupt_wtc_lan", PACKAGE_ROOT / "__init__.py"
 )
@@ -370,6 +384,177 @@ class IntegrationHelperTests(unittest.IsolatedAsyncioTestCase):
         coordinator_module.WRITE_DEBOUNCE_SECONDS = self._original_write_debounce
         coordinator_module.POST_WRITE_SETTLE_SECONDS = self._original_post_write_settle
 
+    async def test_offline_setup_retries_before_registry_or_discovery_changes(self) -> None:
+        entry = SimpleNamespace(
+            entry_id="entry",
+            data={"host": "test", "username": "u", "password": "p"},
+            options={},
+        )
+        for result in (False, integration.WeishauptApiError("unreachable")):
+            client = SimpleNamespace(
+                test_connection=AsyncMock(), fetch_systable_csv=AsyncMock()
+            )
+            if isinstance(result, Exception):
+                client.test_connection.side_effect = result
+            else:
+                client.test_connection.return_value = result
+            hass = SimpleNamespace(data={"unchanged": True})
+            with (
+                patch.object(integration, "WeishauptApiClient", return_value=client),
+                patch.object(integration, "async_get_clientsession", return_value=None),
+            ):
+                with self.assertRaises(integration.ConfigEntryNotReady):
+                    await integration.async_setup_entry(hass, entry)
+            client.fetch_systable_csv.assert_not_awaited()
+            self.assertEqual(hass.data, {"unchanged": True})
+
+    async def test_connection_recovers_on_subsequent_setup_attempt(self) -> None:
+        client = SimpleNamespace(test_connection=AsyncMock(side_effect=[False, True]))
+        with self.assertRaises(integration.ConfigEntryNotReady):
+            await integration._async_require_setup_connection(client)
+        await integration._async_require_setup_connection(client)
+        self.assertEqual(client.test_connection.await_count, 2)
+
+    def test_known_devices_retry_on_error_or_missing_response(self) -> None:
+        lookup = unittest.mock.Mock(
+            return_value=SimpleNamespace(id="existing", name_by_user="unchanged")
+        )
+        registry = SimpleNamespace(async_get_device_by_identifier=lookup)
+        with patch.object(integration.dr, "async_get", return_value=registry):
+            for suffix in ("hk", "hk3", "network", "wtc", "ww", "sol"):
+                for status in (integration.ProbeStatus.ABSENT, integration.ProbeStatus.UNKNOWN):
+                    with self.assertRaises(integration.ConfigEntryNotReady):
+                        integration._require_known_device_response(
+                        object(), SimpleNamespace(entry_id="entry"), suffix, status
+                    )
+                    lookup.assert_called_with((integration.DOMAIN, f"entry_{suffix}"), "entry")
+            integration._require_known_device_response(
+                object(), SimpleNamespace(entry_id="entry"), "hk",
+                integration.ProbeStatus.PRESENT,
+            )
+            lookup.return_value = None
+            integration._require_known_device_response(
+                object(), SimpleNamespace(entry_id="other"), "hk",
+                integration.ProbeStatus.ABSENT,
+            )
+
+    async def test_wtc_power_uses_the_regular_poll_once_per_cycle(self):
+        """Keep the saved interval and poll each WTC address exactly once."""
+        expected = {
+            (7, 0, 0x2542, 0): ("wtc_brenner_sollleistung_kandidat", 2, 2),
+            (9, 1, 0x261B, 2): ("wtc_pumpe_intern_elektrische_leistung_kandidat", 2, 1),
+            (9, 1, 0x2619, 2): ("wtc_pumpe_intern_sollleistung", 1, 1),
+            (7, 0, 0x2540, 0): ("wtc_geblaesedrehzahl", 2, 2),
+            (7, 0, 0x257E, 0): ("wtc_geblaese_ansteuersignal", 2, 2),
+        }
+        for interval in (30, 60, 600):
+            client = FakeClient({item[0] for item in expected.values()})
+            client.read_parameters = AsyncMock(wraps=client.read_parameters)
+            coordinator = integration.WeishauptDataUpdateCoordinator(
+                hass=object(), client=client, scan_interval=interval,
+                sensor_definitions=integration.build_sensor_definitions([1], {"wtc"}),
+            )
+            self.assertEqual(coordinator.update_interval, timedelta(seconds=interval))
+            for cycle in (1, 2):
+                result = await coordinator._async_update_data()
+                self.assertEqual(client.read_parameters.await_count, cycle)
+                for address, sizes in expected.items():
+                    matches = [
+                        (p["key"], p.get("request_vs", p["vs"]), p["vs"])
+                        for p in client.params
+                        if (p["mi"], p["mx"], p["ox"], p["os"]) == address
+                    ]
+                    self.assertEqual(matches, [sizes])
+                    self.assertEqual(result[sizes[0]]["value_int"], 0)
+
+    def test_persisted_scan_interval_is_clamped_in_actual_coordinator(self) -> None:
+        for stored, expected in ((10, 30), (0, 30), (30, 30), (120, 120), (900, 600), ("60", 60), (None, 30), ("invalid", 30)):
+            coordinator = integration.WeishauptDataUpdateCoordinator(
+                hass=object(), client=WriteQueueClient(), scan_interval=stored,
+            )
+            self.assertEqual(coordinator.update_interval, timedelta(seconds=expected))
+
+    async def test_unload_discards_queued_writes_and_rejects_stale_entity(self) -> None:
+        client = WriteQueueClient()
+        definition = sensor_definition_by_key("sg_systembetriebsart")
+        coordinator = integration.WeishauptDataUpdateCoordinator(hass=object(), client=client)
+        hass = SimpleNamespace(
+            data={integration.DOMAIN: {"entry": coordinator}},
+            config_entries=SimpleNamespace(async_unload_platforms=AsyncMock(return_value=True)),
+        )
+        await coordinator.async_enqueue_write(definition, 3)
+        self.assertTrue(await integration.async_unload_entry(hass, SimpleNamespace(entry_id="entry")))
+        await asyncio.sleep(0.05)
+        self.assertEqual(client.writes, [])
+        self.assertEqual(coordinator.refresh_calls, 0)
+        self.assertNotIn("entry", hass.data[integration.DOMAIN])
+        with self.assertRaises(coordinator_module.WeishauptApiError):
+            await coordinator.async_enqueue_write(definition, 1)
+        await coordinator.async_stop_pending_operations()  # idempotent
+
+    async def test_failed_unload_keeps_coordinator_operational(self) -> None:
+        client = WriteQueueClient()
+        definition = sensor_definition_by_key("sg_systembetriebsart")
+        coordinator = integration.WeishauptDataUpdateCoordinator(hass=object(), client=client)
+        hass = SimpleNamespace(
+            data={integration.DOMAIN: {"entry": coordinator}},
+            config_entries=SimpleNamespace(async_unload_platforms=AsyncMock(return_value=False)),
+        )
+        self.assertFalse(await integration.async_unload_entry(hass, SimpleNamespace(entry_id="entry")))
+        await coordinator.async_enqueue_write(definition, 3)
+        await asyncio.sleep(0.05)
+        self.assertEqual(len(client.writes), 1)
+        self.assertIs(hass.data[integration.DOMAIN]["entry"], coordinator)
+        await coordinator.async_stop_pending_operations()
+
+    async def test_stop_cancels_inflight_write_and_does_not_send_next(self) -> None:
+        client = WriteQueueClient()
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+        async def blocked_write(**kwargs):
+            client.writes.append(kwargs)
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+        client.write_parameter = blocked_write
+        coordinator = integration.WeishauptDataUpdateCoordinator(hass=object(), client=client)
+        await coordinator.async_enqueue_write(sensor_definition_by_key("sg_systembetriebsart"), 3)
+        await coordinator.async_enqueue_write(sensor_definition_by_key("sg_betriebsart_hk1_vorgabe"), 2)
+        await asyncio.wait_for(started.wait(), 1)
+        await coordinator.async_stop_pending_operations()
+        self.assertTrue(cancelled.is_set())
+        self.assertEqual(len(client.writes), 1)
+        self.assertEqual(coordinator._writes_in_flight, 0)
+        self.assertEqual(coordinator.refresh_calls, 0)
+        self.assertIsNone(coordinator._post_write_refresh_task)
+
+    async def test_stop_cancels_delayed_refresh(self) -> None:
+        client = WriteQueueClient()
+        coordinator_module.POST_WRITE_SETTLE_SECONDS = 0.1
+        coordinator = integration.WeishauptDataUpdateCoordinator(hass=object(), client=client)
+        await coordinator.async_enqueue_write(sensor_definition_by_key("sg_systembetriebsart"), 3)
+        await asyncio.sleep(0.03)
+        self.assertEqual(len(client.writes), 1)
+        await coordinator.async_stop_pending_operations()
+        await asyncio.sleep(0.12)
+        self.assertEqual(coordinator.refresh_calls, 0)
+
+    async def test_settled_refresh_can_poll_from_separate_task(self) -> None:
+        client = WriteQueueClient()
+        definition = sensor_definition_by_key("sg_systembetriebsart")
+        coordinator = integration.WeishauptDataUpdateCoordinator(hass=object(), client=client, sensor_definitions=[definition])
+        refreshed = asyncio.Event()
+        async def refresh():
+            await asyncio.create_task(coordinator._async_update_data())
+            refreshed.set()
+        coordinator.async_request_refresh = refresh
+        await coordinator.async_enqueue_write(definition, 3)
+        await asyncio.wait_for(refreshed.wait(), 1)
+        self.assertTrue(client.params)
+        await coordinator.async_stop_pending_operations()
+
     async def test_quick_repeated_writes_to_same_register_are_coalesced(self) -> None:
         """Only the newest pending value for the same register should be sent."""
         client = WriteQueueClient()
@@ -481,12 +666,31 @@ class IntegrationHelperTests(unittest.IsolatedAsyncioTestCase):
             client=client,
             sensor_definitions=[target, mirror],
         )
+        coordinator.data = {
+            "sg_device_time": {"timestamp": datetime.now(timezone.utc)},
+            "sg_device_clock_drift": {"value_int": 0},
+        }
 
         await coordinator.async_enqueue_write(target, 3)
         await asyncio.sleep(0.05)
 
         self.assertEqual(coordinator.data[target.key]["value_int"], 3)
         self.assertNotIn(mirror.key, coordinator.data)
+        self.assertNotIn("sg_device_time", coordinator.data)
+        self.assertNotIn("sg_device_clock_drift", coordinator.data)
+
+    async def test_coordinator_forwards_get_override_only_when_configured(self):
+        normal = sensor_definition_by_key("wtc_anlagendruck")
+        special = replace(normal, key="test_override", ox=0x261B, vs=1, request_vs=2)
+        client = SequenceReadClient([({}, 0)])
+        coordinator = integration.WeishauptDataUpdateCoordinator(
+            hass=object(), client=client, sensor_definitions=[normal, special],
+        )
+        await coordinator._async_update_data()
+        self.assertNotIn("request_vs", client.params[0])
+        self.assertEqual(client.params[0]["vs"], 2)
+        self.assertEqual(client.params[1]["request_vs"], 2)
+        self.assertEqual(client.params[1]["vs"], 1)
 
     async def test_previous_dynamic_values_survive_failed_later_batch(self) -> None:
         """A later partial read failure should retain previous valid dynamic values."""
@@ -516,6 +720,157 @@ class IntegrationHelperTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(first[sensor_def.key]["value_int"], 2)
         self.assertEqual(second[sensor_def.key]["value_int"], 2)
+
+    def _make_clock_coordinator(self, responses, timezone_name="Europe/Berlin"):
+        """Create a coordinator with deterministic clock test data."""
+        hass = SimpleNamespace(
+            config=SimpleNamespace(time_zone=timezone_name)
+        )
+
+        clock_keys = (
+            "sg_datum_jahr",
+            "sg_datum_monat",
+            "sg_datum_tag",
+            "sg_uhrzeit_stunden",
+            "sg_uhrzeit_minuten",
+        )
+
+        coordinator = integration.WeishauptDataUpdateCoordinator(
+            hass=hass,
+            client=SequenceReadClient(responses),
+            sensor_definitions=[
+                sensor_definition_by_key(key)
+                for key in (*clock_keys, "sg_device_time", "sg_device_clock_drift")
+            ],
+        )
+
+        return coordinator
+
+    def _clock_read_results(self):
+        """Return a complete set of fresh clock registers."""
+        values = {
+            "sg_datum_jahr": 26,
+            "sg_datum_monat": 11,
+            "sg_datum_tag": 26,
+            "sg_uhrzeit_stunden": 12,
+            "sg_uhrzeit_minuten": 0,
+        }
+
+        return {
+            key: {
+                "value_int": value,
+                "value_hex": f"{value:02x}",
+            }
+            for key, value in values.items()
+        }
+
+    async def _poll_clock_at_fixed_time(self, coordinator):
+        """Run a deterministic coordinator poll."""
+        reference = datetime(
+            2026, 11, 26, 11, 0, 30,
+            tzinfo=timezone.utc,
+        )
+
+        with patch.object(coordinator_module, "datetime") as mocked:
+            mocked.now.return_value = reference
+            return await coordinator._async_update_data()
+
+    async def test_clock_drift_survives_unrelated_batch_failure(self):
+        """Complete fresh clock data survives unrelated batch failures."""
+        coordinator = self._make_clock_coordinator([
+            (self._clock_read_results(), 1),
+        ])
+
+        result = await self._poll_clock_at_fixed_time(coordinator)
+
+        self.assertCountEqual([p["key"] for p in coordinator.client.params], self._clock_read_results())
+        self.assertEqual(
+            result["sg_device_clock_drift"]["value_int"],
+            0,
+        )
+
+    async def test_clock_drift_never_uses_cached_components(self):
+        """Missing fresh components must invalidate cached drift."""
+        complete = self._clock_read_results()
+        incomplete = dict(complete)
+        incomplete.pop("sg_uhrzeit_minuten")
+
+        coordinator = self._make_clock_coordinator([
+            (complete, 0),
+            (incomplete, 1),
+        ])
+
+        first = await self._poll_clock_at_fixed_time(coordinator)
+        second = await self._poll_clock_at_fixed_time(coordinator)
+
+        self.assertIn("sg_device_clock_drift", first)
+        self.assertNotIn("sg_uhrzeit_minuten", second)
+        self.assertNotIn("sg_device_time", second)
+        self.assertNotIn("sg_device_clock_drift", second)
+
+    async def test_clock_drift_recovers_after_incomplete_poll(self):
+        """Fresh clock data should restore drift availability."""
+        complete = self._clock_read_results()
+        incomplete = dict(complete)
+        incomplete.pop("sg_datum_tag")
+
+        coordinator = self._make_clock_coordinator([
+            (complete, 0),
+            (incomplete, 0),
+            (complete, 0),
+        ])
+
+        first = await self._poll_clock_at_fixed_time(coordinator)
+        second = await self._poll_clock_at_fixed_time(coordinator)
+        third = await self._poll_clock_at_fixed_time(coordinator)
+
+        self.assertIn("sg_device_clock_drift", first)
+        self.assertNotIn("sg_device_clock_drift", second)
+        self.assertNotIn("sg_device_time", second)
+        self.assertEqual(third["sg_device_time"]["timestamp"].isoformat(), "2026-11-26T12:00:00+01:00")
+
+        self.assertEqual(
+            third["sg_device_clock_drift"]["value_int"],
+            0,
+        )
+
+    async def test_clock_drift_removed_while_writes_pending(self):
+        """Cached drift must not survive a write protection window."""
+        coordinator = self._make_clock_coordinator([
+            (self._clock_read_results(), 0),
+        ])
+
+        first = await self._poll_clock_at_fixed_time(coordinator)
+
+        self.assertIn("sg_device_clock_drift", first)
+
+        coordinator.data = first
+
+        with patch.object(
+            coordinator,
+            "_writes_pending_or_settling",
+            new=AsyncMock(return_value=True),
+        ):
+            result = await coordinator._async_update_data()
+
+        self.assertNotIn("sg_device_clock_drift", result)
+        self.assertNotIn("sg_device_time", result)
+
+        self.assertNotIn(
+            "sg_device_clock_drift",
+            coordinator._last_good_dynamic_data,
+        )
+
+    async def test_clock_drift_invalid_timezone_is_unavailable(self):
+        """An invalid configured timezone must not produce drift."""
+        coordinator = self._make_clock_coordinator(
+            [(self._clock_read_results(), 0)],
+            timezone_name="Invalid/Timezone",
+        )
+
+        result = await self._poll_clock_at_fixed_time(coordinator)
+
+        self.assertNotIn("sg_device_clock_drift", result)
 
     async def test_probe_experimental_registers_keeps_only_supported_candidates(self) -> None:
         """Setup probe should keep CMD_RESPONSE candidates and skip errors."""
@@ -870,10 +1225,10 @@ class IntegrationHelperTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("Plattenwaermetauscher", summary_text)
             self.assertNotIn("Admin123", summary_text)
 
-    async def test_cleanup_removes_stale_experimental_device_without_foreign_entries(
+    async def test_cleanup_retains_existing_device_even_when_probes_mark_it_inactive(
         self,
     ) -> None:
-        """Cleanup should remove only stale integration-owned device contents."""
+        """Probe-based cleanup must never remove existing registry records."""
         device = SimpleNamespace(
             id="device-1",
             config_entry_id="entry-123",
@@ -899,8 +1254,8 @@ class IntegrationHelperTests(unittest.IsolatedAsyncioTestCase):
             inactive_suffixes={"wtc_experimental"},
         )
 
-        self.assertEqual(entity_registry.removed, ["sensor.experimental"])
-        self.assertEqual(device_registry.removed, ["device-1"])
+        self.assertEqual(entity_registry.removed, [])
+        self.assertEqual(device_registry.removed, [])
 
     async def test_cleanup_skips_device_with_foreign_entities(self) -> None:
         """Cleanup should not remove devices containing unrelated entities."""
@@ -982,40 +1337,175 @@ class IntegrationHelperTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(entries[0].disabled_by)
         self.assertEqual(entries[1].disabled_by, "user")
 
-    async def test_cleanup_stale_readonly_hk_setpoint_sensors_only(self) -> None:
-        """Stale HK2/HK3 read-only setpoint sensors should be removed safely."""
+    def _hot_water_fixture(self, *modes, ack=True):
+        definition = sensor_definition_by_key("sg_betriebsart_warmwasser")
+        client = WriteQueueClient()
+        client.read_parameters = AsyncMock(side_effect=[
+            {} if raw is None else {definition.key: {"value_int": raw}}
+            for raw in modes
+        ])
+        client.write_parameter = AsyncMock(return_value=ack)
+        coordinator = integration.WeishauptDataUpdateCoordinator(
+            hass=object(), client=client, sensor_definitions=[definition],
+        )
+        coordinator.data = {definition.key: {"value_int": 1}}
+        self.addAsyncCleanup(coordinator.async_stop_pending_operations)
+        return coordinator, client, definition
+
+    async def test_hot_water_ack_then_stale_read_retries_only_the_read(self):
+        coordinator, client, definition = self._hot_water_fixture(1, 1, 2)
+        await coordinator.async_enqueue_write(definition, 2)
+        client.write_parameter.assert_awaited_once_with(
+            mi=3, mx=0, ox=0x2520, os_val=2, vs=1, value_int=2,
+        )
+        self.assertEqual(client.read_parameters.await_count, 3)
+        for args in client.read_parameters.await_args_list:
+            self.assertEqual(args.args[0], [dict(
+                key=definition.key, mi=3, mx=0, ox=0x2520, os=2, vs=1,
+            )])
+        self.assertEqual(coordinator.data[definition.key]["value_int"], 2)
+
+    async def test_hot_water_already_set_skips_set(self):
+        coordinator, client, definition = self._hot_water_fixture(1)
+        await coordinator.async_enqueue_write(definition, 1)
+        client.write_parameter.assert_not_awaited()
+
+    async def test_hot_water_preflight_rejects_missing_or_unknown_mode(self):
+        for raw in (None, 0, 3, 255):
+            coordinator, client, definition = self._hot_water_fixture(raw)
+            with self.assertRaises(integration.WeishauptApiError):
+                await coordinator.async_enqueue_write(definition, 2)
+            client.write_parameter.assert_not_awaited()
+            self.assertNotIn(definition.key, coordinator.data)
+
+    async def test_hot_water_unconfirmed_write_raises_without_retrying_set(self):
+        for ack, responses in ((False, [1]), (True, [1, 1, 1]), (True, [1, None, None])):
+            coordinator, client, definition = self._hot_water_fixture(*responses, ack=ack)
+            with self.assertRaises(integration.WeishauptApiError):
+                await coordinator.async_enqueue_write(definition, 2)
+            client.write_parameter.assert_awaited_once()
+            self.assertNotEqual(coordinator.data.get(definition.key, {}).get("value_int"), 2)
+
+    async def test_hot_water_freshness_and_no_overlapping_commands(self):
+        coordinator, client, definition = self._hot_water_fixture(1, None, 2, 1)
+        coordinator.data = await coordinator._async_update_data()
+        self.assertIn(definition.key, coordinator.data)
+        coordinator.data = await coordinator._async_update_data()
+        self.assertNotIn(definition.key, coordinator.data)
+        with self.assertRaises(integration.WeishauptApiError):
+            await coordinator.async_enqueue_write(definition, 0)
+        first = asyncio.create_task(coordinator.async_enqueue_write(definition, 1))
+        await asyncio.sleep(0)
+        with self.assertRaises(integration.WeishauptApiError):
+            await coordinator.async_enqueue_write(definition, 2)
+        await asyncio.wait_for(first, timeout=1)
+        self.assertEqual(coordinator.data[definition.key]["value_int"], 1)
+        self.assertEqual(client.write_parameter.await_count, 1)
+
+    async def test_hot_water_unload_releases_waiter(self):
+        coordinator, client, definition = self._hot_water_fixture(1)
+        pending = asyncio.create_task(coordinator.async_enqueue_write(definition, 2))
+        await asyncio.sleep(0)
+        await coordinator.async_stop_pending_operations()
+        with self.assertRaises(integration.WeishauptApiError):
+            await asyncio.wait_for(pending, timeout=1)
+        client.write_parameter.assert_not_awaited()
+
+    async def test_hot_water_poll_started_before_write_cannot_revert_readback(self):
+        coordinator, client, definition = self._hot_water_fixture()
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def old_poll(_params):
+            started.set()
+            await release.wait()
+            return {definition.key: {"value_int": 1}}
+
+        client.read_parameters = old_poll
+        poll = asyncio.create_task(coordinator._async_update_data())
+        await started.wait()
+        client.read_parameters = AsyncMock(side_effect=[
+            {definition.key: {"value_int": raw}} for raw in (1, 2)
+        ])
+        await coordinator.async_enqueue_write(definition, 2)
+        release.set()
+        result = await poll
+        self.assertEqual(result[definition.key]["value_int"], 2)
+
+    async def test_setup_preserves_legacy_hk_sensors_and_user_names(self) -> None:
+        """Even obsolete HK2/HK3 sensor records belong to the user."""
         entries = [
             SimpleNamespace(
-                entity_id="sensor.hk2_duplicate",
-                unique_id="entry-123_hk_betriebsart_vorgabe",
-                config_entry_id="entry-123",
-                domain="sensor",
-                platform="weishaupt_wtc_lan",
-            ),
-            SimpleNamespace(
-                entity_id="select.hk2",
-                unique_id="entry-123_hk_betriebsart_vorgabe_select",
-                config_entry_id="entry-123",
-                domain="select",
-                platform="weishaupt_wtc_lan",
-            ),
-            SimpleNamespace(
-                entity_id="sensor.other",
-                unique_id="entry-123_hk_betriebsart_aktuell",
-                config_entry_id="entry-123",
-                domain="sensor",
-                platform="weishaupt_wtc_lan",
-            ),
+                entity_id=f"sensor.my_{key}", unique_id=f"entry-123_{key}",
+                config_entry_id="entry-123", domain="sensor",
+                platform=integration.DOMAIN, name=f"My {key}", disabled_by="user",
+            )
+            for key in ("hk_betriebsart_vorgabe", "hk3_betriebsart_vorgabe")
         ]
-        entity_registry = EntityRegistry(entries)
-        integration.er.async_get = lambda hass: entity_registry
+        registry = EntityRegistry(entries)
+        before = [vars(item).copy() for item in entries]
+        hass = SimpleNamespace(
+            data={}, config_entries=SimpleNamespace(async_forward_entry_setups=AsyncMock())
+        )
+        entry = SimpleNamespace(
+            entry_id="entry-123", options={},
+            data={"host": "test", "username": "u", "password": "p"},
+        )
+        client = SimpleNamespace(
+            test_connection=AsyncMock(return_value=True),
+            fetch_systable_csv=AsyncMock(return_value=None),
+            read_parameters=AsyncMock(return_value={}),
+        )
+        with (
+            patch.object(integration, "WeishauptApiClient", return_value=client),
+            patch.object(integration, "async_get_clientsession", return_value=None),
+            patch.object(integration.er, "async_get", return_value=registry, create=True),
+            patch.object(integration, "_require_known_device_response"),
+            patch.object(integration, "_async_detect_heating_circuit", return_value=integration.ProbeStatus.PRESENT),
+            patch.object(integration, "_async_detect_device_group", return_value=integration.ProbeStatus.PRESENT),
+            patch.object(integration, "_async_probe_network_sensors", return_value=([], {})),
+            patch.object(integration, "_async_register_services"),
+            patch.object(integration.WeishauptDataUpdateCoordinator, "async_config_entry_first_refresh", new=AsyncMock(), create=True),
+        ):
+            self.assertTrue(await integration.async_setup_entry(hass, entry))
+        self.assertEqual(registry.removed, [])
+        self.assertEqual(registry.updated, [])
+        self.assertEqual([vars(item) for item in registry.entries], before)
 
-        await integration._async_cleanup_stale_readonly_operating_mode_sensors(
-            object(),
-            SimpleNamespace(entry_id="entry-123"),
+
+class WarmwasserSwitchDefinitionTests(unittest.TestCase):
+    """Permanent hot-water on/off definition (MI 0x03 / OX 0x2520)."""
+
+    def _definition(self):
+        matches = [
+            sensor_def
+            for sensor_def in sensors.SG_SENSORS
+            if sensor_def.key == "sg_betriebsart_warmwasser"
+        ]
+        self.assertEqual(len(matches), 1)
+        return matches[0]
+
+    def test_address_and_value_map(self) -> None:
+        sensor_def = self._definition()
+        self.assertEqual(
+            (sensor_def.mi, sensor_def.mx, sensor_def.ox, sensor_def.os, sensor_def.vs),
+            (0x03, 0x00, 0x2520, 0x02, 1),
+        )
+        self.assertEqual(sensor_def.value_map, {1: "Ein", 2: "Aus"})
+        self.assertTrue(sensor_def.poll)
+
+    def test_switch_is_grouped_with_warm_water_and_not_a_select(self) -> None:
+        heating_circuits = sys.modules[
+            "custom_components.weishaupt_wtc_lan.heating_circuits"
+        ]
+        sensor_def = self._definition()
+        self.assertIn(sensor_def.key, heating_circuits.SWITCH_SENSOR_KEYS)
+        self.assertEqual(heating_circuits.device_suffix_for_sensor(sensor_def), "ww")
+        self.assertFalse(
+            heating_circuits.is_writable_operating_mode_definition(sensor_def)
         )
 
-        self.assertEqual(entity_registry.removed, ["sensor.hk2_duplicate"])
+    def test_switch_platform_is_registered(self) -> None:
+        self.assertIn("switch", integration.PLATFORMS)
 
 
 if __name__ == "__main__":

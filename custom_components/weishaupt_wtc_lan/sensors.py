@@ -8,7 +8,7 @@ VG frame format: CM(1B) MI(1B) MX(1B) OX(2B) OS(1B) VS(2B) VA(xB)
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from homeassistant.components.sensor import (
@@ -47,7 +47,7 @@ class WeishauptSensorDefinition:
     mx: int  # Member Index / Module Extension
     ox: int  # Object Index
     os: int  # Object Sub-index / Offset
-    vs: int  # Value size in bytes
+    vs: int  # Expected response size in bytes
     group: WeishauptDeviceGroup  # Device group
     modbus_reg: str  # Modbus register reference
     device_class: SensorDeviceClass | None = None
@@ -63,11 +63,12 @@ class WeishauptSensorDefinition:
     byte_offset: int = 0  # Byte offset within the source value_hex for derived sensors
     byte_length: int | None = None  # Number of bytes to read from the source value_hex
     entity_registry_enabled_default: bool | None = None  # Override default enabled state; None = use category default
+    request_vs: int | None = None  # Override only the numeric GET frame size
 
 
 @dataclass(frozen=True)
 class ExperimentalWtcRegister:
-    """Read-only WTC register candidate for experimental diagnostics."""
+    """Read-only register metadata, also retained for promoted legacy entities."""
 
     key: str
     mi: int
@@ -80,10 +81,15 @@ class ExperimentalWtcRegister:
     probable_unit: str | None = None
     probable_scale: float | None = None
     notes: str | None = None
+    display_name: str | None = None
+    native_scale: float | None = None
+    signed: bool = True  # Preserve legacy raw diagnostic behavior by default.
 
     @property
     def name(self) -> str:
         """Return the display name for this experimental register."""
+        if self.display_name is not None:
+            return self.display_name
         return (
             f"Experimental WTC {self.mi:02X}/{self.mx:02X}/"
             f"{self.ox:04X}/{self.os:02X} VS={self.vs}"
@@ -212,6 +218,13 @@ PUMPE_MAP = {
     1: "Ein",
 }
 
+# Permanent hot-water operating mode (MI 0x03 / OX 0x2520 / OS 0x02).
+WW_MODE_KEY = "sg_betriebsart_warmwasser"
+WW_BETRIEBSART_MAP = {
+    1: "Ein",
+    2: "Aus",
+}
+
 IP_MODE_MAP = {
     1: "Manuell",
     3: "Automatisch (DHCP)",
@@ -224,6 +237,22 @@ IP_MODE_MAP = {
 
 SG_SENSORS: list[WeishauptSensorDefinition] = [
     # --- Heating circuit 1 settings (via SG) ---
+    # HK1 heating curve slope – confirmed via display test
+    WeishauptSensorDefinition(
+        key="sg_heizkurvensteilheit_hk1",
+        name="Heizkurvensteilheit HK1",
+        mi=0x02,
+        mx=0x00,
+        ox=0x254B,
+        os=0x02,
+        vs=2,
+        group=WeishauptDeviceGroup.SG,
+        modbus_reg="",
+        scale=0.1,
+        icon="mdi:chart-bell-curve",
+        signed=False,
+        entity_registry_enabled_default=True,
+    ),
     WeishauptSensorDefinition(
         key="sg_betriebsart_hk1_vorgabe",
         name="Betriebsart HK1 Vorgabe",
@@ -236,6 +265,54 @@ SG_SENSORS: list[WeishauptSensorDefinition] = [
         modbus_reg="100",
         icon="mdi:thermostat",
         value_map=BETRIEBSART_VORGABE_MAP,
+    ),
+    # HK1 outdoor temperature level raise (read-only)
+    # Raw -200 = -20.0 °C, observed as "Aus" on controller.
+    WeishauptSensorDefinition(
+        key="sg_niveauanhebung_aussentemperatur_hk1",
+        name="Niveauanhebung Außentemperatur HK1",
+        mi=0x02,
+        mx=0x00,
+        ox=0x2581,
+        os=0x02,
+        vs=2,
+        group=WeishauptDeviceGroup.SG,
+        modbus_reg="",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        unit=UnitOfTemperature.CELSIUS,
+        scale=0.1,
+        signed=True,
+        icon="mdi:thermometer-chevron-up",
+    ),
+
+    # HK1 domestic hot water priority (read-only)
+    WeishauptSensorDefinition(
+        key="sg_warmwasserprioritaet_hk1",
+        name="Warmwasserpriorität HK1",
+        mi=0x02,
+        mx=0x00,
+        ox=0x2537,
+        os=0x02,
+        vs=1,
+        group=WeishauptDeviceGroup.SG,
+        modbus_reg="",
+        value_map={0: "Vorrang"},
+        icon="mdi:water-boiler",
+    ),
+
+    # HK1 room-temperature heating limit enable (read-only)
+    WeishauptSensorDefinition(
+        key="sg_raumsolltemperatur_heizgrenze_hk1",
+        name="Raumsolltemperatur Heizgrenze HK1",
+        mi=0x02,
+        mx=0x00,
+        ox=0x257C,
+        os=0x02,
+        vs=1,
+        group=WeishauptDeviceGroup.SG,
+        modbus_reg="",
+        value_map={1: "Ein"},
+        icon="mdi:thermostat",
     ),
     WeishauptSensorDefinition(
         key="sg_sowi_umschaltung_hk1",
@@ -275,6 +352,23 @@ SG_SENSORS: list[WeishauptSensorDefinition] = [
         modbus_reg="103",
         icon="mdi:information-outline",
         value_map=STATUS_HK_MAP,
+    ),
+    # HK1 heating curve parallel shift - confirmed by hardware A-B-A tests
+    WeishauptSensorDefinition(
+        key="sg_heizkurve_parallelverschiebung_hk1",
+        name="Heizkurve Parallelverschiebung HK1",
+        mi=0x02,
+        mx=0x00,
+        ox=0x25AD,
+        os=0x02,
+        vs=2,
+        group=WeishauptDeviceGroup.SG,
+        modbus_reg="",
+        unit="K",
+        scale=0.1,
+        signed=True,
+        icon="mdi:chart-bell-curve",
+        entity_registry_enabled_default=True,
     ),
     WeishauptSensorDefinition(
         key="sg_raumsolltemperatur_komfort",
@@ -340,6 +434,62 @@ SG_SENSORS: list[WeishauptSensorDefinition] = [
         scale=0.1,
         signed=True,
     ),
+    # HK1 minimum flow target: request VS=1, response VS=2
+    WeishauptSensorDefinition(
+        key="sg_vorlaufsolltemperatur_minimal_hk1",
+        name="Vorlaufsolltemperatur minimal HK1",
+        mi=0x02,
+        mx=0x00,
+        ox=0x251B,
+        os=0x02,
+        vs=2,
+        request_vs=1,
+        group=WeishauptDeviceGroup.SG,
+        modbus_reg="",
+        unit=UnitOfTemperature.CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        scale=0.1,
+        signed=True,
+        icon="mdi:thermometer",
+    ),
+
+    # HK1 maximum flow target: request VS=1, response VS=2
+    WeishauptSensorDefinition(
+        key="sg_vorlaufsolltemperatur_maximal_hk1",
+        name="Vorlaufsolltemperatur maximal HK1",
+        mi=0x02,
+        mx=0x00,
+        ox=0x251C,
+        os=0x02,
+        vs=2,
+        request_vs=1,
+        group=WeishauptDeviceGroup.SG,
+        modbus_reg="",
+        unit=UnitOfTemperature.CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        scale=0.1,
+        signed=True,
+        icon="mdi:thermometer",
+    ),
+
+    # HK1 summer/winter threshold: request VS=1, response VS=2
+    WeishauptSensorDefinition(
+        key="sg_sowi_umschalttemperatur_hk1",
+        name="So/Wi Umschalttemperatur HK1",
+        mi=0x02,
+        mx=0x00,
+        ox=0x257B,
+        os=0x02,
+        vs=2,
+        request_vs=1,
+        group=WeishauptDeviceGroup.SG,
+        modbus_reg="",
+        unit=UnitOfTemperature.CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        scale=0.1,
+        signed=True,
+        icon="mdi:thermometer",
+    ),
     WeishauptSensorDefinition(
         key="sg_vorlaufsolltemperatur_komfort",
         name="Vorlaufsolltemperatur Komfort",
@@ -403,6 +553,52 @@ SG_SENSORS: list[WeishauptSensorDefinition] = [
         unit=UnitOfTemperature.CELSIUS,
         scale=0.1,
         signed=True,
+    ),
+
+    # HK1 flow heating limit – hardware-validated A-B-A (8 -> 7 -> 8 °C)
+    WeishauptSensorDefinition(
+        key="sg_vorlaufsolltemperatur_heizgrenze_hk1",
+        name="Vorlaufsolltemperatur Heizgrenze HK1",
+        mi=0x02, mx=0x00, ox=0x25C7, os=0x02, vs=2,
+        group=WeishauptDeviceGroup.SG,
+        modbus_reg="",
+        unit=UnitOfTemperature.CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        scale=0.1,
+        icon="mdi:thermometer",
+    ),
+    # Frost protection threshold – read-only, display value matched at 0 °C
+    WeishauptSensorDefinition(
+        key="sg_frostschutz_aussentemperatur_hk1",
+        name="Frostschutz Außentemperatur HK1",
+        mi=0x02, mx=0x00, ox=0x2554, os=0x02, vs=2,
+        group=WeishauptDeviceGroup.SG,
+        modbus_reg="",
+        unit=UnitOfTemperature.CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        scale=0.1,
+        signed=True,
+        icon="mdi:snowflake-thermometer",
+    ),
+    # Heating optimization – raw 0 matches controller setting "Aus"
+    WeishauptSensorDefinition(
+        key="sg_aufheizoptimierung_hk1",
+        name="Aufheizoptimierung HK1",
+        mi=0x02, mx=0x00, ox=0x25A3, os=0x02, vs=1,
+        group=WeishauptDeviceGroup.SG,
+        modbus_reg="",
+        value_map={0: "Aus"},
+        icon="mdi:clock-fast",
+    ),
+    # Building construction – raw 2 matches controller setting "leicht"
+    WeishauptSensorDefinition(
+        key="sg_gebaeudebauweise_hk1",
+        name="Gebäudebauweise HK1",
+        mi=0x02, mx=0x00, ox=0x256E, os=0x02, vs=1,
+        group=WeishauptDeviceGroup.SG,
+        modbus_reg="",
+        value_map={2: "leicht"},
+        icon="mdi:home-thermometer",
     ),
     WeishauptSensorDefinition(
         key="sg_n1_vorgabe_ethernet",
@@ -763,6 +959,22 @@ SG_SENSORS: list[WeishauptSensorDefinition] = [
         icon="mdi:pump",
         value_map=PUMPE_MAP,
     ),
+    # Permanent hot-water on/off. Not in Weishaupt's Modbus table; the same
+    # address is used by kraiz/hassio-weishaupt (switch.py) and was verified on
+    # a WTC-GB 15-B: reads 2 while hot water is switched off at the display.
+    WeishauptSensorDefinition(
+        key=WW_MODE_KEY,
+        name="Warmwasser",
+        mi=0x03,
+        mx=0x00,
+        ox=0x2520,
+        os=0x02,
+        vs=1,
+        group=WeishauptDeviceGroup.SG,
+        modbus_reg="",
+        icon="mdi:water-boiler",
+        value_map=WW_BETRIEBSART_MAP,
+    ),
     # --- Kaskade (140-146) ---
     WeishauptSensorDefinition(
         key="sg_folgewechsel",
@@ -971,6 +1183,23 @@ SG_SENSORS: list[WeishauptSensorDefinition] = [
         entity_registry_enabled_default=True,
     ),
     WeishauptSensorDefinition(
+        key="sg_device_clock_drift",
+        name="Uhrzeitabweichung Anlage",
+        mi=0x01,
+        mx=0x00,
+        ox=0x2562,
+        os=0x02,
+        vs=4,
+        group=WeishauptDeviceGroup.SG,
+        modbus_reg="150-155",
+        icon="mdi:clock-alert-outline",
+        unit="s",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category="diagnostic",
+        poll=False,
+        entity_registry_enabled_default=False,
+    ),
+    WeishauptSensorDefinition(
         key="sg_device_clock_time",
         name="Uhrzeit Anlage",
         mi=0x01,
@@ -1085,8 +1314,8 @@ WTC_SENSORS: list[WeishauptSensorDefinition] = [
         name="WTC Abgastemperatur",
         mi=0x07,
         mx=0x00,
-        ox=0x2533,
-        os=0x02,
+        ox=0x2537,
+        os=0x00,
         vs=2,
         group=WeishauptDeviceGroup.WTC,
         modbus_reg="167",
@@ -1101,8 +1330,8 @@ WTC_SENSORS: list[WeishauptSensorDefinition] = [
         name="WTC Rücklauftemperatur",
         mi=0x07,
         mx=0x00,
-        ox=0x2537,
-        os=0x00,
+        ox=0x2533,
+        os=0x02,
         vs=2,
         group=WeishauptDeviceGroup.WTC,
         modbus_reg="168",
@@ -1231,6 +1460,37 @@ WTC_SENSORS: list[WeishauptSensorDefinition] = [
         icon="mdi:wrench",
         entity_category="diagnostic",
         entity_registry_enabled_default=False,
+    ),
+    # Display comparisons from #14. Keep the contributor's original keys.
+    WeishauptSensorDefinition(
+        key="wtc_brenner_sollleistung_kandidat",
+        name="Brenner-Sollleistung",
+        mi=0x07,
+        mx=0x00,
+        ox=0x2542,
+        os=0x00,
+        vs=2,
+        group=WeishauptDeviceGroup.WTC,
+        modbus_reg="CanApiJson 07/00/2542/00",
+        state_class=SensorStateClass.MEASUREMENT,
+        unit=PERCENTAGE,
+        scale=0.01,
+        icon="mdi:fire",
+    ),
+    WeishauptSensorDefinition(
+        key="wtc_pumpe_intern_elektrische_leistung_kandidat",
+        name="Interne Pumpe elektrische Leistung",
+        mi=0x09,
+        mx=0x01,
+        ox=0x261B,
+        os=0x02,
+        vs=1,
+        request_vs=2,
+        group=WeishauptDeviceGroup.WTC,
+        modbus_reg="CanApiJson 09/01/261B/02",
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        unit=UnitOfPower.WATT,
     ),
 ]
 
@@ -1379,6 +1639,132 @@ NETWORK_MAC_COMPONENT_SENSORS: list[WeishauptSensorDefinition] = [
 ]
 
 
+# Experimental read-only heating-circuit candidates from docs/manual-reference-map.md.
+# Meaning, scaling, and value size require field validation before promotion to
+# regular confirmed sensors. No write support is derived from these definitions.
+HK1_CANDIDATE_SENSORS: list[WeishauptSensorDefinition] = [
+    WeishauptSensorDefinition(
+        key="sg_hk1_candidate_mischerstellung_soll",
+        name="EXP Mischerstellung Soll",
+        mi=0x02,
+        mx=0x00,
+        ox=0x2536,
+        os=0x02,
+        vs=1,
+        group=WeishauptDeviceGroup.SG,
+        modbus_reg="candidate 02/00/2536/02",
+        icon="mdi:valve",
+        unit=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    WeishauptSensorDefinition(
+        key="sg_hk1_candidate_mischerstellung_ist",
+        name="EXP Mischerstellung Ist",
+        mi=0x02,
+        mx=0x00,
+        ox=0x254F,
+        os=0x02,
+        vs=1,
+        group=WeishauptDeviceGroup.SG,
+        modbus_reg="candidate 02/00/254F/02",
+        icon="mdi:valve",
+        unit=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    WeishauptSensorDefinition(
+        key="sg_hk1_candidate_pumpe_heizkreis",
+        name="EXP Pumpe Heizkreis",
+        mi=0x02,
+        mx=0x00,
+        ox=0x2546,
+        os=0x02,
+        vs=1,
+        group=WeishauptDeviceGroup.SG,
+        modbus_reg="candidate 02/00/2546/02",
+        icon="mdi:pump",
+        value_map=PUMPE_MAP,
+    ),
+]
+
+
+HK_CANDIDATE_SENSORS: list[WeishauptSensorDefinition] = [
+    WeishauptSensorDefinition(
+        key="hk_candidate_mischerstellung_soll",
+        name="HK EXP Mischerstellung Soll",
+        mi=0x02,
+        mx=0x01,
+        ox=0x2536,
+        os=0x02,
+        vs=1,
+        group=WeishauptDeviceGroup.HK,
+        modbus_reg="candidate 02/01/2536/02",
+        icon="mdi:valve",
+        unit=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    WeishauptSensorDefinition(
+        key="hk_candidate_mischerstellung_ist",
+        name="HK EXP Mischerstellung Ist",
+        mi=0x02,
+        mx=0x01,
+        ox=0x254F,
+        os=0x02,
+        vs=1,
+        group=WeishauptDeviceGroup.HK,
+        modbus_reg="candidate 02/01/254F/02",
+        icon="mdi:valve",
+        unit=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    WeishauptSensorDefinition(
+        key="hk_candidate_pumpe_heizkreis",
+        name="HK EXP Pumpe Heizkreis",
+        mi=0x02,
+        mx=0x01,
+        ox=0x2546,
+        os=0x02,
+        vs=1,
+        group=WeishauptDeviceGroup.HK,
+        modbus_reg="candidate 02/01/2546/02",
+        icon="mdi:pump",
+        value_map=PUMPE_MAP,
+    ),
+]
+
+
+# Field-correlated on HK2 only. Do not infer a mixer on HK1 or HK3.
+# Keep diagnostic candidates opt-in; explicit opt-in enables their entities.
+for _candidate in (*HK1_CANDIDATE_SENSORS, *HK_CANDIDATE_SENSORS):
+    _candidate.entity_category = "diagnostic"
+    _candidate.entity_registry_enabled_default = True
+
+HK2_MIXER_SENSORS: list[WeishauptSensorDefinition] = [
+    replace(
+        definition,
+        key=definition.key.replace("_candidate_", "_", 1),
+        name=definition.name.replace("EXP ", "", 1),
+        modbus_reg="validated " + definition.modbus_reg.removeprefix("candidate "),
+        entity_category=None,
+    )
+    for definition in HK_CANDIDATE_SENSORS
+    if definition.ox in (0x2536, 0x254F)
+]
+
+
+# Controller-reported pump status correlated with HK2/HK3 display observations.
+HK_PUMP_SENSORS: list[WeishauptSensorDefinition] = [
+    replace(
+        definition,
+        key=definition.key.replace("_candidate_", "_", 1),
+        name=definition.name.replace("EXP ", "", 1),
+        modbus_reg="validated " + definition.modbus_reg.removeprefix("candidate "),
+        entity_category=None,
+    )
+    for definition in HK_CANDIDATE_SENSORS
+    if definition.ox == 0x2546
+]
+
+
 EXPERIMENTAL_WTC_HINT = "Unconfirmed dynamic WTC value"
 
 
@@ -1394,9 +1780,13 @@ def _experimental_wtc_register(
     probable_unit: str | None = None,
     probable_scale: float | None = None,
     notes: str | None = None,
+    display_name: str | None = None,
+    native_scale: float | None = None,
+    key: str | None = None,
+    signed: bool = True,
 ) -> ExperimentalWtcRegister:
     return ExperimentalWtcRegister(
-        key=f"wtc_experimental_{mi:02x}_{mx:02x}_{ox:04x}_{os:02x}_{vs:02d}",
+        key=key or f"wtc_experimental_{mi:02x}_{mx:02x}_{ox:04x}_{os:02x}_{vs:02d}",
         mi=mi,
         mx=mx,
         ox=ox,
@@ -1407,6 +1797,9 @@ def _experimental_wtc_register(
         probable_unit=probable_unit,
         probable_scale=probable_scale,
         notes=notes,
+        display_name=display_name,
+        native_scale=native_scale,
+        signed=signed,
     )
 
 
@@ -1483,7 +1876,240 @@ EXPERIMENTAL_WTC_REGISTERS: tuple[ExperimentalWtcRegister, ...] = (
 )
 
 
-EXTENDED_EXPERIMENTAL_WTC_REGISTERS: tuple[ExperimentalWtcRegister, ...] = ()
+# Promoted by explicit owner confirmation on 2026-11-23. The owner requested
+# new regular entity identities without EXP/candidate names for these nine values.
+CONFIRMED_WTC_REGISTERS: tuple[ExperimentalWtcRegister, ...] = (
+    _experimental_wtc_register(
+        0x09,
+        0x01,
+        0x2619,
+        0x02,
+        1,
+        key="wtc_pumpe_intern_sollleistung",
+        display_name="Pumpenleistung Pumpe intern Sollleistung",
+        hint="User-confirmed reading, 2026-11-23; read-only.",
+        confidence="confirmed",
+        probable_unit=PERCENTAGE,
+        probable_scale=1.0,
+        native_scale=1.0,
+        signed=False,
+        notes=(
+            "Confirmed by the installation owner on 2026-11-23. "
+            "See docs/confirmed-wtc-readings.md. New regular entity identity requested by the owner."
+        ),
+    ),
+    _experimental_wtc_register(
+        0x07, 0x00, 0x2540, 0x00, 2,
+        key="wtc_geblaesedrehzahl",
+        display_name="Gebläsedrehzahl",
+        hint="User-confirmed reading, 2026-11-23; read-only.",
+        confidence="confirmed",
+        probable_unit='rpm',
+        probable_scale=1.0,
+        native_scale=1.0,
+        signed=False,
+        notes=(
+            "Confirmed by the installation owner on 2026-11-23. "
+            "See docs/confirmed-wtc-readings.md. New regular entity identity requested by the owner."
+        ),
+    ),
+    _experimental_wtc_register(
+        0x07, 0x00, 0x257E, 0x00, 2,
+        key="wtc_geblaese_ansteuersignal",
+        display_name="Gebläse-Ansteuersignal",
+        hint="User-confirmed reading, 2026-11-23; read-only.",
+        confidence="confirmed",
+        probable_unit='%',
+        probable_scale=0.01,
+        native_scale=0.01,
+        signed=False,
+        notes=(
+            "Confirmed by the installation owner on 2026-11-23. "
+            "See docs/confirmed-wtc-readings.md. New regular entity identity requested by the owner."
+        ),
+    ),
+    _experimental_wtc_register(
+        0x07, 0x00, 0x253F, 0x00, 2,
+        key="wtc_gasventil_ansteuersignal",
+        display_name="Gasventil-Ansteuersignal",
+        hint="User-confirmed reading, 2026-11-23; read-only.",
+        confidence="confirmed",
+        probable_unit='%',
+        probable_scale=0.01,
+        native_scale=0.01,
+        signed=False,
+        notes=(
+            "Confirmed by the installation owner on 2026-11-23. "
+            "See docs/confirmed-wtc-readings.md. New regular entity identity requested by the owner."
+        ),
+    ),
+    _experimental_wtc_register(
+        0x07, 0x00, 0x257D, 0x00, 2,
+        key="wtc_gas_luft_verhaeltnis",
+        display_name="Gas-Luft-Verhältnis",
+        hint="User-confirmed reading, 2026-11-23; read-only.",
+        confidence="confirmed",
+        probable_unit='%',
+        probable_scale=0.01,
+        native_scale=0.01,
+        signed=False,
+        notes=(
+            "Confirmed by the installation owner on 2026-11-23. "
+            "See docs/confirmed-wtc-readings.md. New regular entity identity requested by the owner."
+        ),
+    ),
+    _experimental_wtc_register(
+        0x07, 0x00, 0x2579, 0x00, 1,
+        key="wtc_ionisation_soll",
+        display_name="Ionisationssignal Sollwert",
+        hint="User-confirmed reading, 2026-11-23; read-only.",
+        confidence="confirmed",
+        probable_unit='Pkt.',
+        probable_scale=1.0,
+        native_scale=1.0,
+        signed=False,
+        notes=(
+            "Confirmed by the installation owner on 2026-11-23. "
+            "See docs/confirmed-wtc-readings.md. New regular entity identity requested by the owner."
+        ),
+    ),
+    _experimental_wtc_register(
+        0x07, 0x00, 0x257A, 0x00, 1,
+        key="wtc_ionisation_start",
+        display_name="Ionisationssignal Start",
+        hint="User-confirmed reading, 2026-11-23; read-only.",
+        confidence="confirmed",
+        probable_unit='Pkt.',
+        probable_scale=1.0,
+        native_scale=1.0,
+        signed=False,
+        notes=(
+            "Confirmed by the installation owner on 2026-11-23. "
+            "See docs/confirmed-wtc-readings.md. New regular entity identity requested by the owner."
+        ),
+    ),
+    _experimental_wtc_register(
+        0x07, 0x00, 0x2539, 0x00, 1,
+        key="wtc_ionisation_scot_ist",
+        display_name="Ionisationssignal SCOT-Istwert",
+        hint="User-confirmed reading, 2026-11-23; read-only.",
+        confidence="confirmed",
+        probable_unit='Pkt.',
+        probable_scale=1.0,
+        native_scale=1.0,
+        signed=False,
+        notes=(
+            "Confirmed by the installation owner on 2026-11-23. "
+            "See docs/confirmed-wtc-readings.md. New regular entity identity requested by the owner."
+        ),
+    ),
+    _experimental_wtc_register(
+        0x07, 0x00, 0x253A, 0x00, 1,
+        key="wtc_ionisation_scot_basis",
+        display_name="Ionisationssignal SCOT-Basiswert",
+        hint="User-confirmed reading, 2026-11-23; read-only.",
+        confidence="confirmed",
+        probable_unit='Pkt.',
+        probable_scale=1.0,
+        native_scale=1.0,
+        signed=False,
+        notes=(
+            "Confirmed by the installation owner on 2026-11-23. "
+            "See docs/confirmed-wtc-readings.md. New regular entity identity requested by the owner."
+        ),
+    ),
+)
+CONFIRMED_WTC_REGISTERS_BY_KEY = {
+    register.key: register for register in CONFIRMED_WTC_REGISTERS
+}
+CONFIRMED_WTC_SENSORS: list[WeishauptSensorDefinition] = [
+    WeishauptSensorDefinition(
+        key=register.key,
+        name=register.name,
+        mi=register.mi,
+        mx=register.mx,
+        ox=register.ox,
+        os=register.os,
+        vs=register.vs,
+        group=WeishauptDeviceGroup.WTC,
+        modbus_reg="CanApiJson (owner confirmed 2026-11-23)",
+        unit=register.probable_unit,
+        scale=register.native_scale if register.native_scale is not None else 1.0,
+        signed=register.signed,
+        entity_registry_enabled_default=True,
+    )
+    for register in CONFIRMED_WTC_REGISTERS
+]
+WTC_SENSORS.extend(CONFIRMED_WTC_SENSORS)
+
+# Additional, opt-in field diagnostics from #14. Preserve the contributor's
+# keys and keep unverified units/scales out of Home Assistant statistics.
+EXTENDED_EXPERIMENTAL_WTC_REGISTERS: tuple[ExperimentalWtcRegister, ...] = (
+    _experimental_wtc_register(
+        0x07, 0x00, 0x2534, 0x00, 2,
+        key="wtc_brenner_istleistung_kandidat",
+        display_name="EXP Brenner-Istleistung",
+        hint="Possible burner actual output. Compare with target during modulation.",
+        probable_unit="%", probable_scale=0.01, native_scale=0.01, signed=False,
+    ),
+    _experimental_wtc_register(
+        0x07, 0x00, 0x2536, 0x00, 2,
+        key="wtc_kessel_vorlauf_ist_kandidat",
+        display_name="EXP Kessel-Vorlauftemperatur (Rohwert)",
+        hint="Possible boiler flow temperature, distinct from VPT flow.",
+        probable_unit="°C", probable_scale=0.1,
+    ),
+    _experimental_wtc_register(
+        0x07, 0x00, 0x250A, 0x00, 1,
+        key="wtc_brennertaktsperre_kandidat",
+        display_name="EXP Brennertaktsperre (Rohwert)",
+        hint="Possible burner anti-cycling time.",
+        probable_unit="min", probable_scale=1.0, signed=False,
+    ),
+    _experimental_wtc_register(
+        0x07, 0x00, 0x250D, 0x02, 2,
+        key="wtc_schaltdifferenz_heizbetrieb_kandidat",
+        display_name="EXP Schaltdifferenz Heizbetrieb (Rohwert)",
+        hint="Possible switching differential for heating.",
+        probable_unit="K", probable_scale=0.1, signed=False,
+    ),
+    _experimental_wtc_register(
+        0x07, 0x00, 0x2523, 0x02, 2,
+        key="wtc_brennerleistung_max_heizbetrieb_kandidat",
+        display_name="EXP Maximale Brennerleistung Heizbetrieb (Rohwert)",
+        hint="Possible maximum burner output for heating.",
+        probable_unit="%", probable_scale=0.01, signed=False,
+    ),
+    _experimental_wtc_register(
+        0x07, 0x00, 0x256B, 0x02, 1,
+        key="wtc_pumpenleistung_min_heizbetrieb_kandidat",
+        display_name="EXP Minimale Pumpenleistung Heizbetrieb",
+        hint="Minimum heating pump output observed on one WTC-GW.",
+        probable_unit="%", probable_scale=1.0, native_scale=1.0, signed=False,
+    ),
+    _experimental_wtc_register(
+        0x07, 0x00, 0x256C, 0x02, 1,
+        key="wtc_pumpenleistung_max_heizbetrieb_kandidat",
+        display_name="EXP Maximale Pumpenleistung Heizbetrieb",
+        hint="Maximum heating pump output observed on one WTC-GW.",
+        probable_unit="%", probable_scale=1.0, native_scale=1.0, signed=False,
+    ),
+    _experimental_wtc_register(
+        0x09, 0x01, 0x266A, 0x02, 1,
+        key="wtc_pumpenregelungsart_kandidat",
+        display_name="EXP Pumpenregelungsart Heizbetrieb (Code)",
+        hint="Possible pump control mode.",
+        notes="9 = Konstantdruck Stufe 2 on one WTC-GW. Other codes unverified.",
+        signed=False,
+    ),
+    _experimental_wtc_register(
+        0x09, 0x01, 0x2629, 0x02, 2,
+        key="wtc_vpt_max_volumenstrom_kandidat",
+        display_name="EXP Maximaler VPT-Volumenstrom (Rohwert)",
+        hint="Possible VPT maximum flow, distinct from instantaneous flow.",
+        probable_unit="l/h", probable_scale=1.0, signed=False,
+    ),
+)
 EXTENDED_EXPERIMENTAL_WTC_MAX_ENTITIES = 100
 
 
@@ -1797,7 +2423,7 @@ SOL_SENSORS: list[WeishauptSensorDefinition] = [
 # ============================================================================
 
 ALL_SENSORS: list[WeishauptSensorDefinition] = (
-    SG_SENSORS + WTC_SENSORS + HK_SENSORS + SOL_SENSORS
+    SG_SENSORS + WTC_SENSORS + HK_SENSORS + HK2_MIXER_SENSORS + HK_PUMP_SENSORS + SOL_SENSORS
 )
 
 POLLED_SENSORS: list[WeishauptSensorDefinition] = [
