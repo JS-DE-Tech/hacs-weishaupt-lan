@@ -6,12 +6,12 @@ MI 0x03 / OX 0x2520 / OS 0x02, 1 = Ein, 2 = Aus) as a switch.
 
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -26,8 +26,6 @@ from .sensor import (
     _register_system_device,
 )
 from .sensors import WeishauptSensorDefinition
-
-_LOGGER = logging.getLogger(__name__)
 
 WW_EIN = 1
 WW_AUS = 2
@@ -53,6 +51,8 @@ class WeishauptWarmwasserSwitch(CoordinatorEntity, SwitchEntity):
     """Permanent hot-water operating mode (Ein/Aus) as a switch."""
 
     _attr_has_entity_name = True
+    # Persistent setting. Users must explicitly enable this new control.
+    _attr_entity_registry_enabled_default = False
 
     def __init__(
         self,
@@ -85,29 +85,24 @@ class WeishauptWarmwasserSwitch(CoordinatorEntity, SwitchEntity):
 
     @property
     def is_on(self) -> bool | None:
-        """Return True for Ein, False for Aus, None for unknown values."""
-        if self.coordinator.data is None:
-            return None
-        data = self.coordinator.data.get(self._sensor_def.key)
-        if data is None:
-            return None
+        """Only report a known mode read from the appliance."""
+        data = (self.coordinator.data or {}).get(self._sensor_def.key) or {}
         raw = data.get("value_int")
-        state = {WW_EIN: True, WW_AUS: False}.get(raw)
-        if state is None and raw is not None:
-            _LOGGER.debug(
-                "Unknown hot-water operating mode for %s: raw_value_int=%s",
-                self._sensor_def.key,
-                raw,
-            )
-        return state
+        return {WW_EIN: True, WW_AUS: False}.get(raw) if type(raw) is int else None
+
+    @property
+    def available(self) -> bool:
+        return super().available and self.is_on is not None
 
     async def _async_write(self, value: int) -> None:
+        if not self.available:
+            raise HomeAssistantError("Hot-water mode is unavailable")
         try:
             await self.coordinator.async_enqueue_write(self._sensor_def, value)
-        except Exception as err:  # noqa: BLE001 - queueing errors must not crash HA.
-            _LOGGER.error(
-                "Failed to write %s=%s: %s", self._sensor_def.key, value, err
-            )
+        except Exception as err:
+            raise HomeAssistantError(
+                "Could not confirm hot-water mode. Check the controller display."
+            ) from err
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Switch hot water on (Betriebsart Ein)."""

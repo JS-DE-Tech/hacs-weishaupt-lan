@@ -22,7 +22,12 @@ from .clock import CLOCK_DATA_KEYS, clock_from_poll
 from .const import CMD_RESPONSE
 from .const import DOMAIN, DEFAULT_SCAN_INTERVAL, MIN_SCAN_INTERVAL, MAX_SCAN_INTERVAL
 from .heating_circuits import build_polled_sensor_definitions
-from .sensors import ExperimentalWtcRegister, WeishauptSensorDefinition
+from .sensors import (
+    WW_BETRIEBSART_MAP,
+    WW_MODE_KEY,
+    ExperimentalWtcRegister,
+    WeishauptSensorDefinition,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -118,6 +123,8 @@ class WeishauptDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._last_good_dynamic_data: dict[str, Any] = {}
         self._stopped = False
+        self._ww_result: asyncio.Future[bool] | None = None
+        self._ww_generation = 0
         self._write_lock = asyncio.Lock()
         self._write_queue: OrderedDict[
             tuple[int, int, int, int, int], _QueuedWrite
@@ -133,6 +140,8 @@ class WeishauptDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         async with self._write_lock:
             self._stopped = True
             self._write_queue.clear()
+            if self._ww_result is not None and not self._ww_result.done():
+                self._ww_result.set_result(False)
             self._post_write_settling = False
             tasks = [task for task in (self._write_debounce_task, self._post_write_refresh_task)
                      if task is not None and not task.done()]
@@ -151,6 +160,7 @@ class WeishauptDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         value_int: int,
     ) -> None:
         """Queue a writable target update for debounced serialized delivery."""
+        confirmation = None
         queued = _QueuedWrite(
             key=sensor_def.key,
             mi=sensor_def.mi,
@@ -163,9 +173,22 @@ class WeishauptDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         async with self._write_lock:
             if self._stopped:
                 raise WeishauptApiError("Integration has been unloaded")
+            if queued.key == WW_MODE_KEY:
+                if (
+                    queued.address != (0x03, 0x00, 0x2520, 0x02, 1)
+                    or type(value_int) is not int
+                    or value_int not in WW_BETRIEBSART_MAP
+                    or self._ww_result is not None
+                ):
+                    raise WeishauptApiError("Invalid or pending hot-water command")
+                confirmation = self._ww_result = asyncio.get_running_loop().create_future()
+                self._ww_generation += 1
             self._write_queue[queued.address] = queued
             self._cancel_post_write_refresh_locked()
             self._schedule_write_debounce_locked()
+
+        if confirmation is not None and not await asyncio.shield(confirmation):
+            raise WeishauptApiError("Hot-water command was not confirmed")
 
     def _schedule_write_debounce_locked(self) -> None:
         """Schedule or reset the short write debounce task."""
@@ -211,41 +234,75 @@ class WeishauptDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             success = False
             try:
-                success = await self.client.write_parameter(
-                    mi=queued.mi,
-                    mx=queued.mx,
-                    ox=queued.ox,
-                    os_val=queued.os,
-                    vs=queued.vs,
-                    value_int=queued.value_int,
-                )
-            except Exception:  # noqa: BLE001 - write failures must not crash HA updates.
-                _LOGGER.warning(
-                    "Queued write failed for key=%s MI=0x%02x MX=0x%02x OX=0x%04x",
-                    queued.key,
-                    queued.mi,
-                    queued.mx,
-                    queued.ox,
-                    exc_info=True,
-                )
-            else:
-                if success:
-                    self._apply_acknowledged_target_value(queued)
+                if queued.key == WW_MODE_KEY:
+                    success = await self._async_confirm_hot_water(queued)
                 else:
-                    _LOGGER.warning(
-                        "Queued write was not acknowledged for key=%s MI=0x%02x MX=0x%02x OX=0x%04x",
-                        queued.key,
-                        queued.mi,
-                        queued.mx,
-                        queued.ox,
-                    )
+                    success = await self._async_send_write(queued)
+                    if success:
+                        self._apply_acknowledged_target_value(queued)
+                if not success:
+                    _LOGGER.warning("Write not confirmed for %s", queued.key)
+            except Exception:
+                _LOGGER.warning("Queued write failed for %s", queued.key, exc_info=True)
             finally:
                 async with self._write_lock:
+                    if queued.key == WW_MODE_KEY:
+                        self._ww_generation += 1
+                        if self._ww_result is not None and not self._ww_result.done():
+                            self._ww_result.set_result(success)
+                        self._ww_result = None
                     self._writes_in_flight -= 1
                     if self._write_queue:
                         self._cancel_post_write_refresh_locked()
                     else:
                         self._schedule_post_write_refresh_locked()
+
+    async def _async_send_write(self, queued: _QueuedWrite) -> bool:
+        return await self.client.write_parameter(
+            mi=queued.mi, mx=queued.mx, ox=queued.ox, os_val=queued.os,
+            vs=queued.vs, value_int=queued.value_int,
+        )
+
+    async def _async_confirm_hot_water(self, queued: _QueuedWrite) -> bool:
+        """Require a fresh valid mode, a matching ACK and a settled readback."""
+        param = dict(key=queued.key, mi=queued.mi, mx=queued.mx, ox=queued.ox,
+                     os=queued.os, vs=queued.vs)
+
+        async def read_mode():
+            # read_parameters validates the entire address and payload length.
+            result = (await self.client.read_parameters([param])).get(queued.key)
+            raw = result.get("value_int") if result else None
+            if type(raw) is int and raw in WW_BETRIEBSART_MAP:
+                return result
+            return None
+
+        observed = None
+        try:
+            current = await read_mode()
+            if current is None or self._stopped:
+                return False
+            if current["value_int"] == queued.value_int:
+                observed = current
+                return True
+            if not await self._async_send_write(queued):
+                return False
+            # One stale read was reported after an ACK. Retry only the GET.
+            for delay in (POST_WRITE_SETTLE_SECONDS, POST_WRITE_SETTLE_SECONDS / 2):
+                await asyncio.sleep(delay)
+                observed = await read_mode()
+                if observed and observed["value_int"] == queued.value_int:
+                    return True
+            return False
+        finally:
+            if not self._stopped:
+                updated = dict(self.data or {})
+                if observed is None:
+                    self._last_good_dynamic_data.pop(queued.key, None)
+                    updated.pop(queued.key, None)
+                else:
+                    self._last_good_dynamic_data[queued.key] = observed
+                    updated[queued.key] = observed
+                self.async_set_updated_data(updated)
 
     def _schedule_post_write_refresh_locked(self) -> None:
         """Schedule exactly one quiet-period refresh after the last write."""
@@ -367,6 +424,7 @@ class WeishauptDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             return self._cached_data()
 
+        ww_generation = self._ww_generation
         await self.async_refresh_network_diagnostics()
         params = []
         for sensor_def in self.polled_sensor_definitions:
@@ -419,6 +477,12 @@ class WeishauptDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "Weishaupt refresh completed with %s failed read batch(es); retaining last good values where available",
                 failed_batches,
             )
+        # A poll started before a write must not overwrite confirmed readback.
+        if ww_generation != self._ww_generation or self._ww_result is not None:
+            results = {k: v for k, v in results.items() if k != WW_MODE_KEY}
+        else:
+            # Missing mode data must never leave a cached switch actionable.
+            self._last_good_dynamic_data.pop(WW_MODE_KEY, None)
         # Cached values are useful for heating measurements, but mixing two
         # clock samples can change the date or create a fictitious offset.
         self._last_good_dynamic_data.update(

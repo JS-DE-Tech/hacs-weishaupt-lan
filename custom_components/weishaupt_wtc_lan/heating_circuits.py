@@ -18,6 +18,7 @@ from .sensors import (
     SG_SENSORS,
     SOL_SENSORS,
     WTC_SENSORS,
+    WW_MODE_KEY,
     WeishauptSensorDefinition,
 )
 
@@ -99,11 +100,11 @@ WARM_WATER_SENSOR_KEYS = {
     "sg_warmwassertemperatur",
     "sg_ruecklauftemperatur_zirkulation",
     "sg_pumpe_warmwasser",
-    "sg_betriebsart_warmwasser",
+    WW_MODE_KEY,
 }
 
 SWITCH_SENSOR_KEYS = {
-    "sg_betriebsart_warmwasser",
+    WW_MODE_KEY,
 }
 
 NUMBER_SENSOR_KEYS = {

@@ -80,6 +80,14 @@ button_component = types.ModuleType("homeassistant.components.button")
 button_component.ButtonEntity = type("ButtonEntity", (), {})
 sys.modules["homeassistant.components.button"] = button_component
 
+switch_component = types.ModuleType("homeassistant.components.switch")
+switch_component.SwitchEntity = type("SwitchEntity", (), {})
+sys.modules["homeassistant.components.switch"] = switch_component
+exceptions = sys.modules.setdefault(
+    "homeassistant.exceptions", types.ModuleType("homeassistant.exceptions")
+)
+exceptions.HomeAssistantError = type("HomeAssistantError", (Exception,), {})
+
 config_entries = types.ModuleType("homeassistant.config_entries")
 config_entries.ConfigEntry = object
 sys.modules["homeassistant.config_entries"] = config_entries
@@ -168,6 +176,11 @@ number_platform = load_module(
 )
 button_platform = load_module(
     "custom_components.weishaupt_wtc_lan.button", PACKAGE_ROOT / "button.py"
+)
+
+
+switch_platform = load_module(
+    "custom_components.weishaupt_wtc_lan.switch", PACKAGE_ROOT / "switch.py"
 )
 
 
@@ -276,6 +289,37 @@ class SensorEntityTests(unittest.IsolatedAsyncioTestCase):
             await platform.async_setup_entry(hass, entry, add_entities)
         return added
 
+    async def test_permanent_hot_water_switch_is_opt_in_and_guarded(self):
+        coordinator, entry = self._migration_fixture()
+        entities = await self._add_migration_entities(
+            coordinator, entry, [sensor, switch_platform, button_platform],
+        )
+        key = "sg_betriebsart_warmwasser"
+        matches = [e for e in entities if e._attr_unique_id == f"{entry.entry_id}_{key}"]
+        self.assertEqual(len(matches), 1)
+        switch = matches[0]
+        self.assertIsInstance(switch, switch_platform.WeishauptWarmwasserSwitch)
+        self.assertFalse(switch._attr_entity_registry_enabled_default)
+        self.assertIn(("weishaupt_wtc_lan", "entry-123_ww"), switch.device_info["identifiers"])
+        for raw in (None, 0, 3, True, 255):
+            if raw is not None:
+                coordinator.data[key] = {"value_int": raw}
+            self.assertIsNone(switch.is_on)
+            self.assertFalse(switch.available)
+            with self.assertRaises(switch_platform.HomeAssistantError):
+                await switch.async_turn_on()
+        coordinator.async_enqueue_write.assert_not_awaited()
+        coordinator.data[key] = {"value_int": 2}
+        self.assertFalse(switch.is_on)
+        await switch.async_turn_on()
+        coordinator.async_enqueue_write.assert_awaited_once_with(sensor_by_key(key), 1)
+        coordinator.data[key] = {"value_int": 1}
+        self.assertTrue(switch.is_on)
+        coordinator.async_enqueue_write.side_effect = RuntimeError("offline")
+        with self.assertRaises(switch_platform.HomeAssistantError):
+            await switch.async_turn_off()
+        coordinator.async_enqueue_write.assert_awaited_with(sensor_by_key(key), 2)
+
     async def test_extended_wtc_is_read_only_and_retains_zeros_and_raw_codes(self):
         catalog = sensors.EXTENDED_EXPERIMENTAL_WTC_REGISTERS
         cases = {
@@ -325,7 +369,7 @@ class SensorEntityTests(unittest.IsolatedAsyncioTestCase):
     async def test_first_setup_registers_real_parent_id_in_every_platform_order(self):
         """Any platform order must not depend on sensor being first."""
         for platforms in itertools.permutations(
-            [sensor, select_platform, number_platform, button_platform]
+            [sensor, select_platform, number_platform, button_platform, switch_platform]
         ):
             with self.subTest(order=[item.__name__ for item in platforms]):
                 self.registry = DeviceRegistry()
@@ -386,7 +430,7 @@ class SensorEntityTests(unittest.IsolatedAsyncioTestCase):
             coordinator, _unused_entry = self._migration_fixture()
             entities = await self._add_migration_entities(
                 coordinator, entry,
-                [number_platform, button_platform, select_platform, sensor],
+                [number_platform, button_platform, select_platform, sensor, switch_platform],
             )
             self.assertEqual(coordinator.system_device_id, root.id)
             self.assertNotEqual(coordinator.system_device_id, foreign.id)

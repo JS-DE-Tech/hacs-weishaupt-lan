@@ -219,6 +219,7 @@ PUMPE_MAP = {
 }
 
 # Permanent hot-water operating mode (MI 0x03 / OX 0x2520 / OS 0x02).
+WW_MODE_KEY = "sg_betriebsart_warmwasser"
 WW_BETRIEBSART_MAP = {
     1: "Ein",
     2: "Aus",
@@ -962,7 +963,7 @@ SG_SENSORS: list[WeishauptSensorDefinition] = [
     # address is used by kraiz/hassio-weishaupt (switch.py) and was verified on
     # a WTC-GB 15-B: reads 2 while hot water is switched off at the display.
     WeishauptSensorDefinition(
-        key="sg_betriebsart_warmwasser",
+        key=WW_MODE_KEY,
         name="Warmwasser",
         mi=0x03,
         mx=0x00,
