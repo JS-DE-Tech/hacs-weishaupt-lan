@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Correct the swapped WTC flue-gas and return temperature readings (#17). Existing entity IDs and unique IDs stay the same. Home Assistant history recorded before this fix still contains the swapped readings.
+
 ## 0.5.1 - 2026-11-23
 
 ### Changed

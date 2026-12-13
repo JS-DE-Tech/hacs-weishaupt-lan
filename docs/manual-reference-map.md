@@ -107,8 +107,8 @@ Heating-circuit mappings use the current circuit model:
 | `1.2.1.4` | WTC > Info > Istleistung | Actual burner output | none | candidate family, see research section | experimental candidate | Do not equate this with `wtc_waermeleistung_vpt`, which is kW heat output. |
 | n/a | WTC > Info > Kesseltemperatur | Boiler temperature | `wtc_kesseltemperatur` (`Kesseltemperatur`) | `07/00/2532/00 VS=2` | confirmed | Scale `0.1 C`, signed. |
 | n/a | WTC > Info > Anlagendruck | System pressure | `wtc_anlagendruck` (`Anlagendruck`) | `09/01/2614/02 VS=2` | confirmed | Scale `0.01 bar`. |
-| n/a | WTC > Info > Abgastemperatur | Flue-gas temperature | `wtc_abgastemperatur` (`WTC Abgastemperatur`) | `07/00/2533/02 VS=2` | confirmed | Empirically confirmed; scale `0.1 C`, signed. |
-| n/a | WTC > Info > Ruecklauftemperatur | Return temperature | `wtc_ruecklauftemperatur` (`WTC Ruecklauftemperatur`) | `07/00/2537/00 VS=2` | confirmed | Empirically confirmed; scale `0.1 C`, signed. |
+| n/a | WTC > Info > Abgastemperatur | Flue-gas temperature | `wtc_abgastemperatur` (`WTC Abgastemperatur`) | `07/00/2537/00 VS=2` | confirmed | Display comparison (#17); scale `0.1 C`, signed. |
+| n/a | WTC > Info > Ruecklauftemperatur | Return temperature | `wtc_ruecklauftemperatur` (`WTC Ruecklauftemperatur`) | `07/00/2533/02 VS=2` | confirmed | Display comparison (#17); scale `0.1 C`, signed. |
 | n/a | WTC > Info > Volumenstrom VPT | VPT volume flow | `wtc_volumenstrom_vpt` (`Volumenstrom VPT`) | `09/01/2613/02 VS=2` | confirmed | Unit `l/h`; raw `0` is valid. |
 | n/a | WTC > Info > Waermeleistung VPT | VPT thermal output | `wtc_waermeleistung_vpt` (`Waermeleistung VPT`) | `09/01/2631/02 VS=4` | confirmed | Scale `0.01 kW`; probed with `VS=4` and `VS=2` fallback. Not WTC percentage output. |
 | n/a | WTC > Info > Brennerstarts gesamt | Burner starts total | `wtc_brennerstarts_gesamt` (`Burner Starts Total`) | `09/01/2920/00 VS=2` | confirmed | Uses only the selected confirmed mirror address. |

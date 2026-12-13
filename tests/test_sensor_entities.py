@@ -385,14 +385,35 @@ class SensorEntityTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(getattr(device, "via_device_id", None), getattr(old, "via_device_id", None))
         self.assertEqual((entry.data, entry.options), config_before)
 
+    def test_wtc_display_temperatures_keep_their_ids_and_addresses(self):
+        """Check both readings from the same boiler display comparison (#17)."""
+        for key, name, ox, os, raw, expected in (
+            ("wtc_abgastemperatur", "WTC Abgastemperatur", 0x2537, 0x00, 491, 49.1),
+            ("wtc_ruecklauftemperatur", "WTC Rücklauftemperatur", 0x2533, 0x02, 395, 39.5),
+        ):
+            definition = sensor_by_key(key)
+            with self.subTest(key=key):
+                self.assertEqual(
+                    (definition.mi, definition.mx, definition.ox, definition.os, definition.vs),
+                    (0x07, 0x00, ox, os, 2),
+                )
+                entity = sensor.WeishauptSensorEntity(
+                    SimpleNamespace(data={key: {"value_int": raw, "value_hex": f"{raw:04x}"}}),
+                    definition,
+                    SimpleNamespace(entry_id="entry-123"),
+                )
+                self.assertEqual(entity._attr_unique_id, f"entry-123_{key}")
+                self.assertEqual(entity._attr_name, name)
+                self.assertEqual(entity.native_value, expected)
+
     def test_confirmed_wtc_frames_render_valid_zero_and_counter_values(self) -> None:
         """Confirmed WTC raw values should render expected HA states."""
         keys_and_expected = {
             "wtc_anlagendruck": (149, "0095", 1.49),
             "wtc_kesseltemperatur": (402, "0192", 40.2),
             "wtc_volumenstrom_vpt": (0, "0000", 0),
-            "wtc_abgastemperatur": (399, "018f", 39.9),
-            "wtc_ruecklauftemperatur": (413, "019d", 41.3),
+            "wtc_abgastemperatur": (413, "019d", 41.3),
+            "wtc_ruecklauftemperatur": (399, "018f", 39.9),
             "wtc_vorlaufsolltemperatur": (80, "0050", 8.0),
             "wtc_brennerstarts_gesamt": (31261, "7a1d", 31261),
             "wtc_betriebsstunden_gesamt": (5604, "15e4", 5604),
