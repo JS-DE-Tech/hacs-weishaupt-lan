@@ -60,6 +60,7 @@ SYSTABLE_DEVICE_GROUP_MARKERS = {
 
 HK1_SENSOR_KEYS = {
     "sg_betriebsart_hk1_vorgabe",
+    "sg_heizkurvensteilheit_hk1",
     "sg_sowi_umschaltung_hk1",
     "sg_betriebsart_hk1_aktuell",
     "sg_status_hk1",

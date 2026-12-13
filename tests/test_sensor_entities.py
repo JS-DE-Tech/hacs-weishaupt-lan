@@ -472,6 +472,30 @@ class SensorEntityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(attrs["probable_unit"], "°C")
         self.assertEqual(attrs["probable_scale"], 0.1)
 
+    def test_hk1_slope_is_read_only(self) -> None:
+        definition = sensor_by_key("sg_heizkurvensteilheit_hk1")
+        self.assertEqual(
+            (definition.mi, definition.mx, definition.ox, definition.os, definition.vs),
+            (0x02, 0x00, 0x254B, 0x02, 2),
+        )
+        self.assertFalse(definition.signed)
+        self.assertIsNone(definition.unit)
+        self.assertEqual(heating_circuits.device_suffix_for_sensor(definition), "hk1")
+        self.assertNotIn(definition.key, heating_circuits.NUMBER_SENSOR_KEYS)
+        self.assertFalse(heating_circuits.is_writable_operating_mode_definition(definition))
+        polled = heating_circuits.build_polled_sensor_definitions(
+            heating_circuits.build_sensor_definitions([1, 2, 3], {"system"})
+        )
+        self.assertEqual(polled.count(definition), 1)
+        for raw, expected in ((85, 8.5), (90, 9.0), (0, 0.0)):
+            entity = sensor.WeishauptSensorEntity(
+                SimpleNamespace(data={definition.key: {"value_int": raw, "value_hex": f"{raw:04x}"}}),
+                definition,
+                SimpleNamespace(entry_id="entry-123"),
+            )
+            self.assertEqual(entity.native_value, expected)
+            self.assertEqual(entity._attr_unique_id, "entry-123_sg_heizkurvensteilheit_hk1")
+
     def test_hk2_mixer_is_normal_readonly_and_not_duplicated(self) -> None:
         """Correlated HK2 values must work without opt-in or inferred HK3 mixers."""
         for opted_in in (False, True):

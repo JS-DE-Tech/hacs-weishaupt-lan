@@ -372,6 +372,9 @@ component entities remain disabled by default. Validated date byte order is:
 ### HK1 — Integrated Heating Circuit
 
 HK1 is exposed as its own logical Home Assistant device.
+The read-only heating curve slope (`02/00/254B/02`, two bytes, unsigned)
+is dimensionless. On a WTC-GW 15-B the author of [#9](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/pull/9)
+matched raw 85 and 90 to 8.5 and 9.0 on the display.
 
 Stable technical addressing:
 
