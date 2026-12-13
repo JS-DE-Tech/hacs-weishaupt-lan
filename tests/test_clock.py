@@ -34,7 +34,7 @@ def values(month=11, day=26, hour=12, minute=0):
 
 
 def drift(data, now, tz):
-    results = {key: {"value_int": value} for key, value in data.items()}
+    results = {key: {"value_int": value, "value_hex": f"{value:02x}"} for key, value in data.items()}
     sample = clock.clock_from_poll(results, now, now, tz.key)
     return sample.get(clock.DRIFT_KEY, {}).get("value_int")
 
@@ -130,7 +130,7 @@ class ClockTests(unittest.TestCase):
 
     def test_fresh_results(self):
         data = {
-            key: {"value_int": value}
+            key: {"value_int": value, "value_hex": f"{value:02x}"}
             for key, value in values().items()
         }
         now = datetime(
@@ -148,7 +148,7 @@ class PollWindowTests(unittest.TestCase):
 
     def setUp(self):
         self.data = {
-            key: {"value_int": value}
+            key: {"value_int": value, "value_hex": f"{value:02x}"}
             for key, value in values().items()
         }
         self.start = datetime(
@@ -164,6 +164,15 @@ class PollWindowTests(unittest.TestCase):
         )
 
         return sample.get(clock.DRIFT_KEY, {}).get("value_int")
+
+    def test_incomplete_minute_payload_is_unavailable(self):
+        # The v0.5.1 numeric parser also returns value_int=0 for an empty payload.
+        for payload in ("", "0", "0000"):
+            with self.subTest(payload=payload):
+                self.data["sg_uhrzeit_minuten"]["value_hex"] = payload
+                self.assertIsNone(self.estimate(self.start, 0))
+        self.data["sg_uhrzeit_minuten"]["value_hex"] = "00"
+        self.assertEqual(self.estimate(self.start, 0), 0)
 
     def test_midpoint_across_minute(self):
         self.assertEqual(self.estimate(self.start + timedelta(seconds=55), 12), -60)

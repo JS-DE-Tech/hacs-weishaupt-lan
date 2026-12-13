@@ -48,6 +48,10 @@ def clock_from_poll(
     if not timezone_name or started.utcoffset() is None or finished.utcoffset() is None:
         return {}
     try:
+        # On v0.5.1 a header without payload can also parse as value_int=0.
+        # All five SG clock registers must contain exactly one byte.
+        if any(len(results[key]["value_hex"]) != 2 for key in CLOCK_KEYS):
+            return {}
         values = {key: results[key]["value_int"] for key in CLOCK_KEYS}
         tz = ZoneInfo(timezone_name)
     except (KeyError, TypeError, ValueError, ZoneInfoNotFoundError):
