@@ -47,7 +47,7 @@ class WeishauptSensorDefinition:
     mx: int  # Member Index / Module Extension
     ox: int  # Object Index
     os: int  # Object Sub-index / Offset
-    vs: int  # Value size in bytes
+    vs: int  # Expected response size in bytes
     group: WeishauptDeviceGroup  # Device group
     modbus_reg: str  # Modbus register reference
     device_class: SensorDeviceClass | None = None
@@ -63,6 +63,7 @@ class WeishauptSensorDefinition:
     byte_offset: int = 0  # Byte offset within the source value_hex for derived sensors
     byte_length: int | None = None  # Number of bytes to read from the source value_hex
     entity_registry_enabled_default: bool | None = None  # Override default enabled state; None = use category default
+    request_vs: int | None = None  # Override only the numeric GET frame size
 
 
 @dataclass(frozen=True)

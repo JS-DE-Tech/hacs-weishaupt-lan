@@ -350,6 +350,73 @@ class ApiClientTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIsNone(result)
 
+    async def test_request_vs_changes_only_get_size(self) -> None:
+        """Read HK1 limits with one byte and match shuffled two-byte replies."""
+        requested = [
+            {"key": key, "mi": 2, "mx": 0, "ox": ox, "os": 2, "vs": 2, "request_vs": 1}
+            for key, ox in (("min", 0x251B), ("max", 0x251C), ("sowi", 0x257B))
+        ]
+        requested.extend(params(1))
+        client = SequenceResponseClient([capi_batch_response([
+            "02090126000200020000",
+            "020200257b02000200a0",
+            "020200251c0200020320",
+            "020200251b0200020096",
+        ])])
+        result = await client.read_parameters(requested)
+        self.assertEqual(
+            {key: frame["value_int"] for key, frame in result.items()},
+            {"min": 150, "max": 800, "sowi": 160, "key_0": 0},
+        )
+        self.assertEqual(
+            [client.payloads[0]["CAPI"][f"N{i:02d}"]["VG"] for i in range(1, 5)],
+            ["010200251b02000100", "010200251c02000100",
+             "010200257b02000100", "01090126000200020000"],
+        )
+
+    async def test_request_vs_rejects_wrong_address_size_or_payload(self) -> None:
+        """A correct request size is never a substitute for the response size."""
+        requested = [{
+            "key": "min", "mi": 2, "mx": 0, "ox": 0x251B,
+            "os": 2, "vs": 2, "request_vs": 1,
+        }]
+        for vg in (
+            "020300251b0200020096", "020201251b0200020096",
+            "020200251c0200020096", "020200251b0300020096",
+            "020200251b02000196", "020200251b020002",
+            "020200251b02000296", "020200251b020002000096",
+            "050200251b0200020001",
+        ):
+            with self.subTest(vg=vg):
+                client = SequenceResponseClient([capi_batch_response([vg])])
+                self.assertEqual(await client.read_parameters(requested), {})
+
+    async def test_malformed_frames_and_batch_keep_valid_neighbors(self) -> None:
+        requested = params(api.MAX_PARAMS_PER_REQUEST + 1)
+        requested[0]["request_vs"] = None
+        client = SequenceResponseClient([
+            {"CAPI": {"NN": 4, "N01": {"VG": "02090126000200020000"},
+                      "N02": None, "N03": {"VG": "0209012602020002"}, "N04": {"VG": 1}}},
+            {"CAPI": None},
+        ])
+        with self.assertLogs(api.__name__, level="WARNING"):
+            result = await client.read_parameters(requested)
+        self.assertEqual(set(result), {"key_0"})
+        self.assertEqual(result["key_0"]["value_int"], 0)
+        self.assertEqual(client.payloads[0]["CAPI"]["N01"]["VG"], "01090126000200020000")
+        self.assertEqual(client.last_read_failed_batches, 1)
+
+    async def test_set_size_and_ack_are_independent_of_get_size(self) -> None:
+        """The mock SET path still uses exactly the supplied size and value."""
+        client = SequenceResponseClient([
+            capi_batch_response(["040200253302000103"]),
+            capi_batch_response(["04020025330200020003"]),
+        ])
+        self.assertTrue(await client.write_parameter(2, 0, 0x2533, 2, 1, 3))
+        self.assertFalse(await client.write_parameter(2, 0, 0x2533, 2, 1, 3))
+        for payload in client.payloads:
+            self.assertEqual(payload["CAPI"]["N01"]["VG"], "030200253302000103")
+
     async def test_write_parameter_rejects_ack_address_mismatch(self) -> None:
         """Write ACK validation should reject mismatched register addresses."""
         client = SequenceResponseClient(

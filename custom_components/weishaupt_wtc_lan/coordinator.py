@@ -370,16 +370,17 @@ class WeishauptDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self.async_refresh_network_diagnostics()
         params = []
         for sensor_def in self.polled_sensor_definitions:
-            params.append(
-                {
-                    "key": sensor_def.key,
-                    "mi": sensor_def.mi,
-                    "mx": sensor_def.mx,
-                    "ox": sensor_def.ox,
-                    "os": sensor_def.os,
-                    "vs": sensor_def.vs,
-                }
-            )
+            param = {
+                "key": sensor_def.key,
+                "mi": sensor_def.mi,
+                "mx": sensor_def.mx,
+                "ox": sensor_def.ox,
+                "os": sensor_def.os,
+                "vs": sensor_def.vs,
+            }
+            if sensor_def.request_vs is not None:
+                param["request_vs"] = sensor_def.request_vs
+            params.append(param)
         for register in self.experimental_wtc_registers:
             params.append(
                 {

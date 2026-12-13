@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -647,6 +648,19 @@ class IntegrationHelperTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(mirror.key, coordinator.data)
         self.assertNotIn("sg_device_time", coordinator.data)
         self.assertNotIn("sg_device_clock_drift", coordinator.data)
+
+    async def test_coordinator_forwards_get_override_only_when_configured(self):
+        normal = sensor_definition_by_key("wtc_anlagendruck")
+        special = replace(normal, key="test_override", ox=0x261B, vs=1, request_vs=2)
+        client = SequenceReadClient([({}, 0)])
+        coordinator = integration.WeishauptDataUpdateCoordinator(
+            hass=object(), client=client, sensor_definitions=[normal, special],
+        )
+        await coordinator._async_update_data()
+        self.assertNotIn("request_vs", client.params[0])
+        self.assertEqual(client.params[0]["vs"], 2)
+        self.assertEqual(client.params[1]["request_vs"], 2)
+        self.assertEqual(client.params[1]["vs"], 1)
 
     async def test_previous_dynamic_values_survive_failed_later_batch(self) -> None:
         """A later partial read failure should retain previous valid dynamic values."""
