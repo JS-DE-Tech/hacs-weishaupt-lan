@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added
+- Permanent hot-water on/off switch (MI `0x03` / OX `0x2520` / OS `0x02`, 1 = Ein, 2 = Aus), written through the existing serialized write queue. Verified on a WTC-GB 15-B.
+
 ## 0.4.7 - 2026-10-01
 
 ### Fixed

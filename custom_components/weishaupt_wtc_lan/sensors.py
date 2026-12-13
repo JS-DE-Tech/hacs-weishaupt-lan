@@ -212,6 +212,12 @@ PUMPE_MAP = {
     1: "Ein",
 }
 
+# Permanent hot-water operating mode (MI 0x03 / OX 0x2520 / OS 0x02).
+WW_BETRIEBSART_MAP = {
+    1: "Ein",
+    2: "Aus",
+}
+
 IP_MODE_MAP = {
     1: "Manuell",
     3: "Automatisch (DHCP)",
@@ -762,6 +768,22 @@ SG_SENSORS: list[WeishauptSensorDefinition] = [
         modbus_reg="137",
         icon="mdi:pump",
         value_map=PUMPE_MAP,
+    ),
+    # Permanent hot-water on/off. Not in Weishaupt's Modbus table; the same
+    # address is used by kraiz/hassio-weishaupt (switch.py) and was verified on
+    # a WTC-GB 15-B: reads 2 while hot water is switched off at the display.
+    WeishauptSensorDefinition(
+        key="sg_betriebsart_warmwasser",
+        name="Warmwasser",
+        mi=0x03,
+        mx=0x00,
+        ox=0x2520,
+        os=0x02,
+        vs=1,
+        group=WeishauptDeviceGroup.SG,
+        modbus_reg="",
+        icon="mdi:water-boiler",
+        value_map=WW_BETRIEBSART_MAP,
     ),
     # --- Kaskade (140-146) ---
     WeishauptSensorDefinition(
