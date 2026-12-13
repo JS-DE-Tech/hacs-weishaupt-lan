@@ -15,6 +15,7 @@
         "sensor",
         "select",
         "number",
-        "button"
+        "button",
+        "switch"
     ]
 }

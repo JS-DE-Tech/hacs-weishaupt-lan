@@ -286,8 +286,9 @@ HK3 operating-mode target = Time Program 1
 | `sg_warmwassertemperatur` | Current domestic-hot-water temperature | `0x03` | `0x00` | `0x2529` | `0x02` | `2` | × `0.1 °C` | Confirmed |
 | `sg_ruecklauftemperatur_zirkulation` | Circulation return temperature | `0x03` | `0x00` | `0x2557` | `0x02` | `2` | × `0.1 °C` | Confirmed |
 | `sg_pumpe_warmwasser` | Domestic-hot-water pump | `0x03` | `0x00` | `0x2551` | `0x02` | `1` | boolean | Confirmed |
+| `sg_betriebsart_warmwasser` | Permanent domestic-hot-water on/off | `0x03` | `0x00` | `0x2520` | `0x02` | `1` | 1 = Ein, 2 = Aus | Empirically confirmed (read and write, WTC-GB 15-B) |
 
-A permanent domestic-hot-water enable/disable register has not yet been confirmed reliably. The one-shot push register must not be exposed as a permanent on/off switch.
+The one-shot push register must not be exposed as a permanent on/off switch.
 
 ## WTC Boiler Registers
 
@@ -567,7 +568,6 @@ Their meaning, scaling, stability, or mirrored-register behavior still requires 
 
 ### Domestic Hot Water
 
-- permanent enable/disable
 - writable operating mode
 - loading strategy
 - switching differential

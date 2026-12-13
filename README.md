@@ -448,8 +448,9 @@ Entities include:
 - current hot-water temperature
 - circulation return temperature
 - hot-water pump status
+- permanent hot-water on/off switch (Betriebsart Warmwasser, MI `0x03` / OX `0x2520` / OS `0x02`, 1 = Ein, 2 = Aus)
 
-A permanent domestic-hot-water enable/disable register has not yet been confirmed reliably through the local CanApiJson interface. Therefore, the integration currently does not expose a permanent hot-water on/off switch.
+The on/off switch uses the same address as kraiz/hassio-weishaupt. It was verified on a WTC-GB 15-B: the register reads 2 while hot water is switched off at the display, and switching it from Home Assistant turns hot water on and off as shown on the display.
 
 The existing hot-water push register is a one-shot action and must not be used as a permanent on/off switch.
 

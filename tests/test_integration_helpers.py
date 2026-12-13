@@ -73,6 +73,7 @@ const.Platform = SimpleNamespace(
     SELECT="select",
     NUMBER="number",
     BUTTON="button",
+    SWITCH="switch",
 )
 const.PERCENTAGE = "%"
 const.UnitOfEnergy = SimpleNamespace(KILO_WATT_HOUR="kWh")
@@ -1375,6 +1376,42 @@ class IntegrationHelperTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(registry.removed, [])
         self.assertEqual(registry.updated, [])
         self.assertEqual([vars(item) for item in registry.entries], before)
+
+
+class WarmwasserSwitchDefinitionTests(unittest.TestCase):
+    """Permanent hot-water on/off definition (MI 0x03 / OX 0x2520)."""
+
+    def _definition(self):
+        matches = [
+            sensor_def
+            for sensor_def in sensors.SG_SENSORS
+            if sensor_def.key == "sg_betriebsart_warmwasser"
+        ]
+        self.assertEqual(len(matches), 1)
+        return matches[0]
+
+    def test_address_and_value_map(self) -> None:
+        sensor_def = self._definition()
+        self.assertEqual(
+            (sensor_def.mi, sensor_def.mx, sensor_def.ox, sensor_def.os, sensor_def.vs),
+            (0x03, 0x00, 0x2520, 0x02, 1),
+        )
+        self.assertEqual(sensor_def.value_map, {1: "Ein", 2: "Aus"})
+        self.assertTrue(sensor_def.poll)
+
+    def test_switch_is_grouped_with_warm_water_and_not_a_select(self) -> None:
+        heating_circuits = sys.modules[
+            "custom_components.weishaupt_wtc_lan.heating_circuits"
+        ]
+        sensor_def = self._definition()
+        self.assertIn(sensor_def.key, heating_circuits.SWITCH_SENSOR_KEYS)
+        self.assertEqual(heating_circuits.device_suffix_for_sensor(sensor_def), "ww")
+        self.assertFalse(
+            heating_circuits.is_writable_operating_mode_definition(sensor_def)
+        )
+
+    def test_switch_platform_is_registered(self) -> None:
+        self.assertIn("switch", integration.PLATFORMS)
 
 
 if __name__ == "__main__":
