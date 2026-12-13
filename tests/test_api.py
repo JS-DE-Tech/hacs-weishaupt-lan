@@ -201,6 +201,29 @@ class ApiClientTests(unittest.IsolatedAsyncioTestCase):
                 if key != "NN":
                     self.assertTrue(value["VG"].startswith("01"))
 
+    async def test_wtc_power_mixed_get_sizes_and_zero(self) -> None:
+        """A two-byte pump GET expects only one response byte (#14)."""
+        requested = [
+            {"key": "burner", "mi": 7, "mx": 0, "ox": 0x2542, "os": 0, "vs": 2},
+            {"key": "watts", "mi": 9, "mx": 1, "ox": 0x261B, "os": 2, "vs": 1, "request_vs": 2},
+            {"key": "percent", "mi": 9, "mx": 1, "ox": 0x2619, "os": 2, "vs": 1},
+        ]
+        client = SequenceResponseClient([
+            capi_batch_response(["020901261902000132", "020901261b0200010b", "02070025420000020621"]),
+            capi_batch_response(["02070025420000020000", "020901261b02000100"]),
+            capi_batch_response(["020901261b020002000b", "020901261b020001000b", "020901261b0000010b"]),
+        ])
+        result = await client.read_parameters(requested)
+        self.assertEqual(
+            {key: frame["value_int"] for key, frame in result.items()},
+            {"burner": 1569, "watts": 11, "percent": 50},
+        )
+        self.assertEqual(client.payloads[0]["CAPI"]["N02"]["VG"], "010901261b0200020000")
+        zero = await client.read_parameters(requested[:2])
+        self.assertEqual({key: value["value_int"] for key, value in zero.items()},
+                         {"burner": 0, "watts": 0})
+        self.assertEqual(await client.read_parameters(requested[1:2]), {})
+
     async def test_post_calls_are_serialized(self) -> None:
         """Concurrent _post calls should run one HTTP request at a time."""
         session = FakeSession()

@@ -486,6 +486,21 @@ counter addresses exist on tested hardware, but the integration uses only
 `09/01/2920/00` and `09/01/2921/00` for these regular entities until the
 resettable-vs-lifetime distinction is verified further.
 
+Two additional read-only measurements from [#14](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/pull/14)
+use the regular WTC refresh. No separate switch or timer is required.
+The configured interval (30–600 seconds, default 30) is retained, including
+an existing 60-second selection.
+
+| Measurement | Address | GET / reply bytes | Sample on one WTC-GW 15-B |
+|---|---|---|---|
+| Burner target output | `07/00/2542/00` | 2 / 2 | 1569 × 0.01 % = 15.69 % |
+| Internal pump electrical power | `09/01/261B/02` | 2 / 1 | 11 W |
+
+The pump command remains a separate percentage at `09/01/2619/02`.
+Fan speed and fan control use the existing sensors. The new keys retain
+the PR's `_kandidat` suffix for registry compatibility. Local display
+comparison and sustained batch testing are pending.
+
 The maintenance values are read-only diagnostics. They were empirically
 confirmed on tested hardware but are not used for reset or write operations.
 

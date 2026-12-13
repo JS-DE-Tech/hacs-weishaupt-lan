@@ -110,7 +110,7 @@ const_module.CONF_PASSWORD = "password"
 const_module.CONF_USERNAME = "username"
 const_module.PERCENTAGE = "%"
 const_module.UnitOfEnergy = SimpleNamespace(KILO_WATT_HOUR="kWh")
-const_module.UnitOfPower = SimpleNamespace(KILO_WATT="kW")
+const_module.UnitOfPower = SimpleNamespace(KILO_WATT="kW", WATT="W")
 const_module.UnitOfPressure = SimpleNamespace(BAR="bar")
 const_module.UnitOfTemperature = SimpleNamespace(CELSIUS="C")
 const_module.UnitOfTime = SimpleNamespace(HOURS="h")
@@ -219,6 +219,11 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
 
     def test_scan_interval_minimum_is_thirty_seconds(self) -> None:
         """The scan interval selector should not allow dense polling below 30 seconds."""
+        self.assertEqual(config_flow.DEFAULT_SCAN_INTERVAL, 30)
+        self.assertEqual((config_flow.MIN_SCAN_INTERVAL, config_flow.MAX_SCAN_INTERVAL), (30, 600))
+        self.assertEqual(config_flow._scan_interval_default(), 30)
+        self.assertEqual(config_flow._scan_interval_default(60), 60)
+        self.assertEqual(config_flow._scan_interval_default(601), 600)
         self.assertEqual(config_flow._scan_interval_default(10), 30)
         self.assertEqual(config_flow._scan_interval_default(30), 30)
 
@@ -254,6 +259,7 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
             }
         )
 
+        self.assertEqual(result["data"]["scan_interval"], 60)
         self.assertTrue(result["data"]["enable_experimental_wtc_sensors"])
         self.assertTrue(result["data"]["enable_extended_experimental_wtc_sensors"])
         self.assertTrue(

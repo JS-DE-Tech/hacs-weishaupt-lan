@@ -76,7 +76,7 @@ const.Platform = SimpleNamespace(
 )
 const.PERCENTAGE = "%"
 const.UnitOfEnergy = SimpleNamespace(KILO_WATT_HOUR="kWh")
-const.UnitOfPower = SimpleNamespace(KILO_WATT="kW")
+const.UnitOfPower = SimpleNamespace(KILO_WATT="kW", WATT="W")
 const.UnitOfPressure = SimpleNamespace(BAR="bar")
 const.UnitOfTemperature = SimpleNamespace(CELSIUS="C")
 const.UnitOfTime = SimpleNamespace(HOURS="h")
@@ -436,6 +436,35 @@ class IntegrationHelperTests(unittest.IsolatedAsyncioTestCase):
                 object(), SimpleNamespace(entry_id="other"), "hk",
                 integration.ProbeStatus.ABSENT,
             )
+
+    async def test_wtc_power_uses_the_regular_poll_once_per_cycle(self):
+        """Keep the saved interval and poll each WTC address exactly once."""
+        expected = {
+            (7, 0, 0x2542, 0): ("wtc_brenner_sollleistung_kandidat", 2, 2),
+            (9, 1, 0x261B, 2): ("wtc_pumpe_intern_elektrische_leistung_kandidat", 2, 1),
+            (9, 1, 0x2619, 2): ("wtc_pumpe_intern_sollleistung", 1, 1),
+            (7, 0, 0x2540, 0): ("wtc_geblaesedrehzahl", 2, 2),
+            (7, 0, 0x257E, 0): ("wtc_geblaese_ansteuersignal", 2, 2),
+        }
+        for interval in (30, 60, 600):
+            client = FakeClient({item[0] for item in expected.values()})
+            client.read_parameters = AsyncMock(wraps=client.read_parameters)
+            coordinator = integration.WeishauptDataUpdateCoordinator(
+                hass=object(), client=client, scan_interval=interval,
+                sensor_definitions=integration.build_sensor_definitions([1], {"wtc"}),
+            )
+            self.assertEqual(coordinator.update_interval, timedelta(seconds=interval))
+            for cycle in (1, 2):
+                result = await coordinator._async_update_data()
+                self.assertEqual(client.read_parameters.await_count, cycle)
+                for address, sizes in expected.items():
+                    matches = [
+                        (p["key"], p.get("request_vs", p["vs"]), p["vs"])
+                        for p in client.params
+                        if (p["mi"], p["mx"], p["ox"], p["os"]) == address
+                    ]
+                    self.assertEqual(matches, [sizes])
+                    self.assertEqual(result[sizes[0]]["value_int"], 0)
 
     def test_persisted_scan_interval_is_clamped_in_actual_coordinator(self) -> None:
         for stored, expected in ((10, 30), (0, 30), (30, 30), (120, 120), (900, 600), ("60", 60), (None, 30), ("invalid", 30)):

@@ -183,10 +183,10 @@ The broad address hypotheses below are retained as research context. HK2 mixer t
 
 | Manual Ref | Candidate label | Existing related entity/candidate | CanApiJson address | Status | Notes |
 |---|---|---|---|---|---|
-| `1.2.1.3` | Sollleistung WE0 | none | unknown | experimental candidate | Possible percentage-based requested output; do not map to kW `wtc_waermeleistung_vpt`. |
+| `1.2.1.3` | Sollleistung WE0 | `wtc_brenner_sollleistung_kandidat` | `07/00/2542/00 VS=2` | reported in #14 | Burner target, × 0.01 %. VPT heat output remains in kW. |
 | `1.2.1.4` | Leistung / Istleistung | none | unknown | experimental candidate | Possible percentage-based actual output; do not map to kW `wtc_waermeleistung_vpt`. |
 | `1.2.2.2` | Pumpenleistung Pumpe intern Sollleistung WE0 | `wtc_pumpe_intern_sollleistung` (`Pumpenleistung Pumpe intern Sollleistung`) | `09/01/2619/02 VS=1` | owner confirmed | Confirmed by the owner on 2026-11-23; regular read-only boiler sensor with a new ID in 0.5.1. See confirmed-wtc-readings.md. |
-| n/a | Pumpenleistung Pumpe intern Elektrische Leistung WE0 | none | unknown | experimental candidate | Candidate label only from request context. |
+| n/a | Pumpenleistung Pumpe intern Elektrische Leistung WE0 | `wtc_pumpe_intern_elektrische_leistung_kandidat` | `09/01/261B/02 GET VS=2, reply VS=1` | reported in #14 | Electrical power in W. The pump command above remains in %. |
 | `1.2.1.4` | Geblaese-Ansteuersignal Aktuell WE0 | `wtc_geblaese_ansteuersignal` | `07/00/257E/00 VS=2` | owner confirmed | Confirmed by the owner on 2026-11-23; regular read-only boiler sensor with a new ID in 0.5.1. See confirmed-wtc-readings.md. |
 | `1.2.1.4` | Geblaesedrehzahl Aktuell WE0 | `wtc_geblaesedrehzahl` | `07/00/2540/00 VS=2` | owner confirmed | Confirmed by the owner on 2026-11-23; regular read-only boiler sensor with a new ID in 0.5.1. See confirmed-wtc-readings.md. |
 | `1.2.1.4` | Gasventil Ansteuersignal Aktuell WE0 | `wtc_gasventil_ansteuersignal` | `07/00/253F/00 VS=2` | owner confirmed | Confirmed by the owner on 2026-11-23; regular read-only boiler sensor with a new ID in 0.5.1. See confirmed-wtc-readings.md. |

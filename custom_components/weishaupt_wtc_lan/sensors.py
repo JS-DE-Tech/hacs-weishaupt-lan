@@ -1438,6 +1438,37 @@ WTC_SENSORS: list[WeishauptSensorDefinition] = [
         entity_category="diagnostic",
         entity_registry_enabled_default=False,
     ),
+    # Display comparisons from #14. Keep the contributor's original keys.
+    WeishauptSensorDefinition(
+        key="wtc_brenner_sollleistung_kandidat",
+        name="Brenner-Sollleistung",
+        mi=0x07,
+        mx=0x00,
+        ox=0x2542,
+        os=0x00,
+        vs=2,
+        group=WeishauptDeviceGroup.WTC,
+        modbus_reg="CanApiJson 07/00/2542/00",
+        state_class=SensorStateClass.MEASUREMENT,
+        unit=PERCENTAGE,
+        scale=0.01,
+        icon="mdi:fire",
+    ),
+    WeishauptSensorDefinition(
+        key="wtc_pumpe_intern_elektrische_leistung_kandidat",
+        name="Interne Pumpe elektrische Leistung",
+        mi=0x09,
+        mx=0x01,
+        ox=0x261B,
+        os=0x02,
+        vs=1,
+        request_vs=2,
+        group=WeishauptDeviceGroup.WTC,
+        modbus_reg="CanApiJson 09/01/261B/02",
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        unit=UnitOfPower.WATT,
+    ),
 ]
 
 

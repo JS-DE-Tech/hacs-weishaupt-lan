@@ -92,7 +92,7 @@ sys.modules["homeassistant.core"] = core
 const = types.ModuleType("homeassistant.const")
 const.PERCENTAGE = "%"
 const.UnitOfEnergy = SimpleNamespace(KILO_WATT_HOUR="kWh")
-const.UnitOfPower = SimpleNamespace(KILO_WATT="kW")
+const.UnitOfPower = SimpleNamespace(KILO_WATT="kW", WATT="W")
 const.UnitOfPressure = SimpleNamespace(BAR="bar")
 const.UnitOfTemperature = SimpleNamespace(CELSIUS="C")
 const.UnitOfTime = SimpleNamespace(HOURS="h")
@@ -681,6 +681,34 @@ class SensorEntityTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(entity.native_value, 200)
         self.assertFalse(definition.signed)
+
+    async def test_wtc_target_and_electrical_power_are_distinct_read_only_entities(self):
+        coordinator, entry = self._migration_fixture()
+        coordinator.experimental_wtc_registers = []
+        samples = {
+            "wtc_brenner_sollleistung_kandidat": (1569, 15.69, "%"),
+            "wtc_pumpe_intern_elektrische_leistung_kandidat": (11, 11, "W"),
+            "wtc_pumpe_intern_sollleistung": (50, 50, "%"),
+        }
+        entities = await self._add_migration_entities(
+            coordinator, entry, [sensor, select_platform, number_platform, button_platform]
+        )
+        for key, (raw, expected, unit) in samples.items():
+            with self.subTest(key=key):
+                matches = [e for e in entities if e._attr_unique_id.startswith("entry-123_" + key)]
+                self.assertEqual(len(matches), 1)
+                entity = matches[0]
+                self.assertIsInstance(entity, sensor.WeishauptSensorEntity)
+                self.assertEqual(entity._attr_unique_id, "entry-123_" + key)
+                self.assertEqual(entity.device_info["identifiers"], {("weishaupt_wtc_lan", "entry-123_wtc")})
+                self.assertEqual(entity._attr_native_unit_of_measurement, unit)
+                self.assertFalse(entity.available)
+                coordinator.data[key] = {"value_int": raw}
+                self.assertEqual(entity.native_value, expected)
+                coordinator.data[key] = {"value_int": 0}
+                self.assertTrue(entity.available)
+                self.assertEqual(entity.native_value, 0)
+        coordinator.async_enqueue_write.assert_not_called()
 
     def test_confirmed_internal_pump_uses_new_id_and_percentage(self) -> None:
         definition = sensor_by_key("wtc_pumpe_intern_sollleistung")
