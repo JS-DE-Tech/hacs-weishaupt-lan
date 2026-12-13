@@ -397,6 +397,17 @@ Entities include:
 - flow target temperatures: comfort, normal, reduced, special level, current
 - current flow temperature
 
+The following read-only HK1 settings were compared with a WTC-GW 15-B
+display in [#11](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/pull/11).
+Other enum values retain their numeric code as `Unknown (n)`.
+
+| HK1 setting | Address | Size | Observed value |
+|---|---|---|---|
+| Flow target heating limit | `02/00/25C7/02` | 2 bytes × 0.1 °C | 8.0 → 7.0 → 8.0 °C |
+| Frost protection outdoor temperature | `02/00/2554/02` | 2 signed bytes × 0.1 °C | 0.0 °C |
+| Heating optimization | `02/00/25A3/02` | 1 byte | 0 = Aus |
+| Building construction | `02/00/256E/02` | 1 byte | 2 = leicht |
+
 ### HK2 and HK3 — External Heating Circuits
 
 External EM-HK heating circuits are detected automatically and exposed as separate logical Home Assistant devices.

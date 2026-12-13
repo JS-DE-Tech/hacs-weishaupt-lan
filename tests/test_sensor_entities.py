@@ -527,6 +527,45 @@ class SensorEntityTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(entity.native_value, raw)
                     self.assertEqual(entity._attr_native_unit_of_measurement, "%")
 
+    def test_hk1_heating_settings(self) -> None:
+        samples = {
+            "sg_vorlaufsolltemperatur_heizgrenze_hk1": (
+                0x25C7, 2, const.UnitOfTemperature.CELSIUS, [(80, 8.0), (70, 7.0), (0, 0.0)],
+            ),
+            "sg_frostschutz_aussentemperatur_hk1": (
+                0x2554, 2, const.UnitOfTemperature.CELSIUS, [(0, 0.0), (0xFFF6, -1.0)],
+            ),
+            "sg_aufheizoptimierung_hk1": (
+                0x25A3, 1, None, [(0, "Aus"), (1, "Unknown (1)")],
+            ),
+            "sg_gebaeudebauweise_hk1": (
+                0x256E, 1, None, [(2, "leicht"), (3, "Unknown (3)")],
+            ),
+        }
+        polled = heating_circuits.build_polled_sensor_definitions(
+            heating_circuits.build_sensor_definitions([1, 2, 3], {"system"})
+        )
+        for key, (ox, vs, unit, values) in samples.items():
+            with self.subTest(key=key):
+                definition = sensor_by_key(key)
+                self.assertEqual(
+                    (definition.mi, definition.mx, definition.ox, definition.os, definition.vs),
+                    (0x02, 0x00, ox, 0x02, vs),
+                )
+                self.assertEqual(definition.unit, unit)
+                self.assertEqual(heating_circuits.device_suffix_for_sensor(definition), "hk1")
+                self.assertEqual(polled.count(definition), 1)
+                self.assertNotIn(key, heating_circuits.NUMBER_SENSOR_KEYS)
+                self.assertFalse(heating_circuits.is_writable_operating_mode_definition(definition))
+                for raw, expected in values:
+                    data = {key: {"value_int": raw, "value_hex": f"{raw:0{vs * 2}x}"}}
+                    entity = sensor.WeishauptSensorEntity(
+                        SimpleNamespace(data=data), definition, SimpleNamespace(entry_id="entry-123")
+                    )
+                    self.assertTrue(entity.available)
+                    self.assertEqual(entity.native_value, expected)
+                    self.assertEqual(entity._attr_unique_id, f"entry-123_{key}")
+
     def test_hk_pumps_are_normal_readonly_on_their_circuit_devices(self) -> None:
         """Controller pump states belong to HK2/HK3 without an experimental option."""
         for opted_in in (False, True):
