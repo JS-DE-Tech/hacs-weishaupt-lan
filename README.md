@@ -207,7 +207,7 @@ Heating-circuit names are display names only. Entity unique IDs, device identifi
 
 All CanApiJson HTTP requests are serialized through one shared client lock. The
 integration keeps a conservative minimum gap of **300 ms** between completed
-requests and the next request start. Regular read batches remain capped at six
+requests and the next request start. Regular read batches remain capped at five
 VG frames.
 
 Writable select, number, and one-shot button entities are queued centrally in
@@ -608,9 +608,14 @@ The integration uses the Weishaupt CanApiJson protocol, a CAN-bus-like protocol 
 /ajax/CanApiJson.json
 ```
 
-Read requests are sent in batches of up to **six** CanApiJson frames.
+Read requests are sent in batches of up to **five** CanApiJson frames.
 
 Testing on real hardware showed that larger mixed batches may cause individual frames to return `CMD_ERROR`, even when the same registers can be read successfully in smaller batches.
+
+One WEM-SG returned errors at N06 (#19). Five-frame batches avoid that slot
+and may increase the duration of a full refresh. Compare failed batches,
+individual frame errors, fresh values and full cycle times at the same scan
+interval, with the same enabled sensors and equivalent restart conditions.
 
 Valid raw zero values are preserved as measurements. Only known sentinel values are treated as unavailable:
 
@@ -699,7 +704,7 @@ The bundled discovery tools:
 
 - use only read-only CanApiJson GET requests
 - send no SET commands
-- use batches of up to six CanApiJson frames
+- use batches of up to five CanApiJson frames
 - preserve valid raw zero values
 - support checkpoint-based continuation for longer scans
 - export results for offline analysis

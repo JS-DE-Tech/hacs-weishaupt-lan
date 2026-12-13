@@ -188,12 +188,18 @@ class ApiClientTests(unittest.IsolatedAsyncioTestCase):
                 ("offset", 0x253D, 2), ("flame_time", 0x257B, 1),
             )
         ]
-        client = SequenceResponseClient([capi_batch_response(list(reversed(raw_frames)))])
+        client = SequenceResponseClient([
+            capi_batch_response(list(reversed(raw_frames[:5]))),
+            capi_batch_response(raw_frames[5:]),
+        ])
         result = await client.read_parameters(requested)
         self.assertEqual({key: value["value_int"] for key, value in result.items()},
                          {"actual": 48, "base": 91, "target": 48, "start": 19})
-        self.assertEqual(client.payloads[0]["CAPI"]["NN"], 6)
-        self.assertTrue(all(value["VG"].startswith("01") for key, value in client.payloads[0]["CAPI"].items() if key != "NN"))
+        self.assertEqual([payload["CAPI"]["NN"] for payload in client.payloads], [5, 1])
+        for payload in client.payloads:
+            for key, value in payload["CAPI"].items():
+                if key != "NN":
+                    self.assertTrue(value["VG"].startswith("01"))
 
     async def test_post_calls_are_serialized(self) -> None:
         """Concurrent _post calls should run one HTTP request at a time."""
@@ -233,54 +239,52 @@ class ApiClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(sleeps[0], 0)
         self.assertLessEqual(sleeps[0], 0.02)
 
-    async def test_read_parameters_splits_batches_at_six_dense_frames(self) -> None:
-        """Read batches should contain no more than six densely numbered frames."""
+    async def test_read_batches_never_use_sixth_slot(self) -> None:
+        """Simulate a WEM-SG returning CM05/0001 for N06 (#19)."""
+        requested = params(13)
+        requested[5].update(ox=0x2619, vs=1)
+        batch_sizes = []
+
+        class SixthSlotClient(SequenceResponseClient):
+            async def _post(self, payload):
+                request = payload["CAPI"]
+                batch_sizes.append(request["NN"])
+                frames = []
+                for index in range(1, request["NN"] + 1):
+                    vg = request[f"N{index:02d}"]["VG"]
+                    if index == 6:
+                        frames.append(f"{api.CMD_ERROR:02x}" + vg[2:12] + "00020001")
+                    else:
+                        size = int(vg[12:16], 16)
+                        frames.append(f"{api.CMD_RESPONSE:02x}" + vg[2:16] + f"{50:0{size*2}x}")
+                return capi_batch_response(frames)
+
+        client = SixthSlotClient([])
+        results = await client.read_parameters(requested)
+        self.assertEqual(set(results), {param["key"] for param in requested}, batch_sizes)
+        self.assertEqual(batch_sizes, [5, 5, 3])
+        self.assertEqual(client.last_read_failed_batches, 0)
+        self.assertTrue(all(result["value_int"] == 50 for result in results.values()))
+        self.assertEqual(api.MIN_REQUEST_GAP_SECONDS, 0.3)
+
+    async def test_read_parameters_splits_batches_at_five_dense_frames(self) -> None:
+        """Read batches should contain no more than five densely numbered frames."""
         requested = params(7)
-        client = SequenceResponseClient(
-            [
-                capi_batch_response(
-                    [
-                        vg_with_value(
-                            api.CMD_RESPONSE,
-                            int(param["mi"]),
-                            int(param["mx"]),
-                            int(param["ox"]),
-                            int(param["os"]),
-                            int(param["vs"]),
-                            2,
-                        )
-                        for param in requested[:6]
-                    ]
-                ),
-                capi_batch_response(
-                    [
-                        vg_with_value(
-                            api.CMD_RESPONSE,
-                            int(requested[6]["mi"]),
-                            int(requested[6]["mx"]),
-                            int(requested[6]["ox"]),
-                            int(requested[6]["os"]),
-                            int(requested[6]["vs"]),
-                            2,
-                        )
-                    ]
-                ),
-            ]
-        )
+        frames = [
+            vg_with_value(api.CMD_RESPONSE, p["mi"], p["mx"], p["ox"], p["os"], p["vs"], 2)
+            for p in requested
+        ]
+        client = SequenceResponseClient([
+            capi_batch_response(frames[:5]),
+            capi_batch_response(frames[5:]),
+        ])
 
         result = await client.read_parameters(requested)
 
         self.assertEqual(len(result), 7)
-        self.assertEqual(client.payloads[0]["CAPI"]["NN"], 6)
-        self.assertEqual(client.payloads[1]["CAPI"]["NN"], 1)
-        self.assertEqual(
-            [key for key in client.payloads[0]["CAPI"] if key.startswith("N")],
-            ["NN", "N01", "N02", "N03", "N04", "N05", "N06"],
-        )
-        self.assertEqual(
-            [key for key in client.payloads[1]["CAPI"] if key.startswith("N")],
-            ["NN", "N01"],
-        )
+        self.assertEqual([p["CAPI"]["NN"] for p in client.payloads], [5, 2])
+        self.assertEqual(list(client.payloads[0]["CAPI"]), ["NN", "N01", "N02", "N03", "N04", "N05"])
+        self.assertEqual(list(client.payloads[1]["CAPI"]), ["NN", "N01", "N02"])
 
     async def test_cmd_error_does_not_discard_valid_frames_or_zero(self) -> None:
         """One CMD_ERROR should not discard valid responses in the same batch."""
@@ -293,7 +297,10 @@ class ApiClientTests(unittest.IsolatedAsyncioTestCase):
             vg_with_value(api.CMD_RESPONSE, 0x09, 0x01, 0x2604, 0x02, 2, 1),
             vg_with_value(api.CMD_RESPONSE, 0x09, 0x01, 0x2605, 0x02, 2, 2),
         ]
-        client = SequenceResponseClient([capi_batch_response(response_frames)])
+        client = SequenceResponseClient([
+            capi_batch_response(response_frames[:5]),
+            capi_batch_response(response_frames[5:]),
+        ])
 
         result = await client.read_parameters(requested)
 
@@ -301,6 +308,9 @@ class ApiClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["key_0"]["value_int"], 149)
         self.assertEqual(result["key_2"]["value_int"], 0)
         self.assertEqual(result["key_3"]["value_int"], 597)
+        self.assertEqual(result["key_4"]["value_int"], 1)
+        self.assertEqual(result["key_5"]["value_int"], 2)
+        self.assertEqual(len(result), 5)
 
     async def test_read_string_parameter_decodes_supported_device_name(self) -> None:
         """String read should decode a supported NUL-terminated device name."""

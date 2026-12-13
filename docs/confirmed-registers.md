@@ -24,10 +24,10 @@ CM = 0x03  SET numeric value
 CM = 0x13  SET string value
 ```
 
-Read requests should be sent in batches of no more than six frames.
+Read requests should be sent in batches of no more than five frames.
 
 ```text
-MAX_PARAMS_PER_REQUEST = 6
+MAX_PARAMS_PER_REQUEST = 5
 ```
 
 Testing on real hardware showed that larger mixed batches may return `CMD_ERROR` for later frames even when the same registers work correctly in smaller batches.

@@ -24,7 +24,8 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 REQUEST_ID = "12345678"
-MAX_PARAMS_PER_REQUEST = 6
+# Some WEM-SG gateways reject otherwise valid reads at N06 (#19).
+MAX_PARAMS_PER_REQUEST = 5
 MIN_REQUEST_GAP_SECONDS = 0.3
 SYSTABLE_PATH = "/sd/systable.csv"
 
