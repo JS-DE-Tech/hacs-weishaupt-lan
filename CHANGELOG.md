@@ -1,6 +1,12 @@
 # Changelog
 
+This history covers all [published releases](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/releases).
+The [integration manifest](custom_components/weishaupt_wtc_lan/manifest.json) shows the code version on this branch.
+
 ## Unreleased
+
+### Documentation
+- Added a [Home Assistant dashboard example](README.md#example-home-assistant-dashboard) to the README with a full-size screenshot. The dashboard and its “NOT AUS” button are specific to that installation.
 
 ## 0.6.0 - 2026-12-13
 
@@ -19,14 +25,14 @@
 - Preserve legacy HK2/HK3 sensor registry entries on reload. Existing sensor names and unique IDs are retained.
 - Correct the swapped WTC flue-gas and return temperature readings (#17). Historical states retain the previous mapping.
 
-See the [upgrade and field validation guide](docs/release-0.6.0.md).
+See the [0.6.0 upgrade and field validation guide](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/blob/v0.6.0/docs/release-0.6.0.md).
 
 ## 0.5.1 - 2026-11-23
 
 ### Changed
 - Promote the nine owner-confirmed combustion and internal-pump readings to regular read-only sensors on the boiler device, without EXP labels or experimental opt-in.
 - Create fresh regular identities for these nine sensors at the owner's explicit request. Other existing entity identities remain unchanged; old EXP registry/history records are not automatically deleted.
-- Record owner confirmation separately from historical independent field measurements in `docs/confirmed-wtc-readings.md`.
+- Record owner confirmation separately from historical independent field measurements in [confirmed WTC readings](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/blob/v0.5.1/docs/confirmed-wtc-readings.md).
 
 ### Fixed
 - Retry setup when the boiler is unreachable instead of creating a partial device inventory.
@@ -115,7 +121,18 @@ See the [upgrade and field validation guide](docs/release-0.6.0.md).
 - Skipped derived MAC-address diagnostics safely when any confirmed MAC component is missing.
 - Kept the network device display name fixed as `Weishaupt Systemgeraet Netzwerk` while exposing the native Home Assistant configuration URL.
 
-## 0.4.1 - 2026-06-10
+## 0.4.4 - 2026-06-10
+
+### Changed
+- Renamed the integration folder and Home Assistant domain from `weishaupt_wtc` to `weishaupt_wtc_lan` for HACS compatibility.
+
+## 0.4.3 - 2026-06-10
+
+### Documentation
+- Added an illustrated guide to enabling the JSON interface on the Systemgerät and clarified when to disable the WEM Portal connection.
+- Updated the installation and troubleshooting instructions, README images and integration icons.
+
+## 0.4.2 - 2026-06-10
 
 - Fix: Limit automatic CanApiJson read batches to six VG frames and keep dense `N01`, `N02`, ... numbering in every batch.
 - Fix: Treat raw value `0` as a valid measurement value, including WTC volume flow.
@@ -123,8 +140,17 @@ See the [upgrade and field validation guide](docs/release-0.6.0.md).
 - Fix: Keep HK1, HK2 and HK3 current operating-mode and status sensors while exposing only writable Vorgabe registers as controls.
 - Fix: Use `/sd/systable.csv` as the primary read-only module inventory for optional device groups and avoid creating Solar when the module is missing.
 - Feature: Add read-only `tools/probe_weishaupt_registers.py` for the empirically confirmed HK, system and WTC registers.
-- Note: WTC registers 167 (`wtc_abgastemperatur`) and 168 (`wtc_ruecklauftemperatur`) are empirically confirmed.
+- Note: Documented WTC registers 167 and 168. Version 0.6.0 later corrected the flue gas and return temperature assignments.
 - Note: No permanent warm-water on/off switch is created; `sg_warmwasser_push` remains a one-shot button only.
+
+## 0.4.1 - 2026-06-09
+
+### Fixed
+- Matched each CanApiJson response to its request using `MI`, `MX`, `OX`, `OS` and `VS` so reordered responses update the correct entity.
+- Fixed state updates for the HK3 operating mode, system operating mode and WTC flue gas temperature.
+
+### Added
+- Added debug logging for read responses without logging credentials.
 
 ## 0.4.0 - 2026-06-09
 
