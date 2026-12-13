@@ -1,6 +1,65 @@
 # Changelog
 
+This history covers all [published releases](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/releases).
+The [integration manifest](custom_components/weishaupt_wtc_lan/manifest.json) shows the code version on this branch.
+
 ## Unreleased
+
+### Documentation
+- Added a [Home Assistant dashboard example](README.md#example-home-assistant-dashboard) to the README with a full-size screenshot. The dashboard and its “NOT AUS” button are specific to that installation.
+
+## 0.6.0 - 2026-12-13
+
+### Added
+- Twelve read-only HK1 sensors for heating curve, limits, building and efficiency settings (#9–#13).
+- Burner target in %, electrical pump power in W and nine opt-in WTC read-only diagnostics (#14).
+- Optional device clock drift with minute resolution and no extra clock requests (#18).
+- A persistent hot-water switch, disabled by default, with a preflight read, acknowledgement, delayed readback and error reporting (#20).
+
+### Changed
+- Limit numeric polling to five frames per batch while retaining saved intervals and 300 ms spacing (#19).
+- Support different numeric GET and response lengths and preserve valid zeros (#12, #14).
+- Use the Home Assistant time zone and fresh device clock components (#18).
+
+### Fixed
+- Preserve legacy HK2/HK3 sensor registry entries on reload. Existing sensor names and unique IDs are retained.
+- Correct the swapped WTC flue-gas and return temperature readings (#17). Historical states retain the previous mapping.
+
+See the [0.6.0 upgrade and field validation guide](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/blob/v0.6.0/docs/release-0.6.0.md).
+
+## 0.5.1 - 2026-11-23
+
+### Changed
+- Promote the nine owner-confirmed combustion and internal-pump readings to regular read-only sensors on the boiler device, without EXP labels or experimental opt-in.
+- Create fresh regular identities for these nine sensors at the owner's explicit request. Other existing entity identities remain unchanged; old EXP registry/history records are not automatically deleted.
+- Record owner confirmation separately from historical independent field measurements in [confirmed WTC readings](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/blob/v0.5.1/docs/confirmed-wtc-readings.md).
+
+### Fixed
+- Retry setup when the boiler is unreachable instead of creating a partial device inventory.
+- Retain registered devices and entities when discovery is incomplete or returns an error. Previously known devices that stop responding cause setup to retry instead of being deleted.
+- Add regression coverage for offline startup, restored connectivity and registry preservation. Disabling optional diagnostics also retains their registry records.
+
+## 0.5.0 - 2026-11-23
+
+### Added
+- Added normal read-only HK2 mixer target and actual position sensors, correlated with the local device display.
+- Added regular read-only HK2/HK3 pump status sensors on their existing heating-circuit devices. Pump ON has been observed; the existing OFF mapping remains to be field-validated.
+- Added opt-in HK1 pump and unconfirmed HK1/HK3 mixer diagnostics. New experimental display names use the EXP prefix.
+- Added eight named combustion candidates to extended experimental WTC diagnostics: fan speed/control, gas-valve control, gas/air ratio, and four ionisation signals.
+- Added the internal pump modulation candidate and documented its remaining validation limits.
+- Added field-validation evidence and manual menu mapping; raw zero remains a valid reading.
+
+### Fixed
+- Cancel pending writes and delayed refreshes when an entry unloads; reject writes from stale entities. Addresses the outstanding review in PR #7.
+- Clamp persisted polling intervals to 30-600 seconds when creating the coordinator, including older stored configurations (PR #7 review).
+- Keep unsigned combustion candidates unsigned rather than interpreting their high bit as a negative value.
+- Avoid duplicate HK2 mixer candidates and avoid adding HK1 candidates when HK1 is absent.
+
+### Notes
+- Combustion candidates are disabled by default and remain read-only diagnostics until simultaneous display comparison confirms meaning and scaling.
+- Gas-valve offset and time-to-flame returned CMD_ERROR in the latest probe and are not exposed as new sensors.
+- Existing 0.4.7 device-registry migration, identifiers, controls and request throttling are retained. All 85 existing regular and 19 experimental register definitions compare unchanged against 0.4.7.
+- Local tests use Home Assistant stubs; the live installation has not been upgraded to 0.5.0.
 
 ## 0.4.7 - 2026-10-01
 
@@ -62,7 +121,18 @@
 - Skipped derived MAC-address diagnostics safely when any confirmed MAC component is missing.
 - Kept the network device display name fixed as `Weishaupt Systemgeraet Netzwerk` while exposing the native Home Assistant configuration URL.
 
-## 0.4.1 - 2026-06-10
+## 0.4.4 - 2026-06-10
+
+### Changed
+- Renamed the integration folder and Home Assistant domain from `weishaupt_wtc` to `weishaupt_wtc_lan` for HACS compatibility.
+
+## 0.4.3 - 2026-06-10
+
+### Documentation
+- Added an illustrated guide to enabling the JSON interface on the Systemgerät and clarified when to disable the WEM Portal connection.
+- Updated the installation and troubleshooting instructions, README images and integration icons.
+
+## 0.4.2 - 2026-06-10
 
 - Fix: Limit automatic CanApiJson read batches to six VG frames and keep dense `N01`, `N02`, ... numbering in every batch.
 - Fix: Treat raw value `0` as a valid measurement value, including WTC volume flow.
@@ -70,8 +140,17 @@
 - Fix: Keep HK1, HK2 and HK3 current operating-mode and status sensors while exposing only writable Vorgabe registers as controls.
 - Fix: Use `/sd/systable.csv` as the primary read-only module inventory for optional device groups and avoid creating Solar when the module is missing.
 - Feature: Add read-only `tools/probe_weishaupt_registers.py` for the empirically confirmed HK, system and WTC registers.
-- Note: WTC registers 167 (`wtc_abgastemperatur`) and 168 (`wtc_ruecklauftemperatur`) are empirically confirmed.
+- Note: Documented WTC registers 167 and 168. Version 0.6.0 later corrected the flue gas and return temperature assignments.
 - Note: No permanent warm-water on/off switch is created; `sg_warmwasser_push` remains a one-shot button only.
+
+## 0.4.1 - 2026-06-09
+
+### Fixed
+- Matched each CanApiJson response to its request using `MI`, `MX`, `OX`, `OS` and `VS` so reordered responses update the correct entity.
+- Fixed state updates for the HK3 operating mode, system operating mode and WTC flue gas temperature.
+
+### Added
+- Added debug logging for read responses without logging credentials.
 
 ## 0.4.0 - 2026-06-09
 
