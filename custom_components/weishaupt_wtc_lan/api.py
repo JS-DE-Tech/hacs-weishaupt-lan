@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from typing import Any
 
@@ -19,6 +20,7 @@ from .const import (
     CMD_RESPONSE_STRING,
     CMD_SET,
     SRC_DDC,
+    WW_MODE_ADDRESS,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -86,6 +88,8 @@ def parse_vg_response(vg: str) -> dict[str, Any]:
 
     Returns dict with keys: cmd, mi, mx, ox, os, vs, value_hex, value_int
     """
+    if not isinstance(vg, str) or not re.fullmatch(r"[0-9A-Fa-f]+", vg):
+        raise WeishauptApiError("Invalid VG hex data")
     if len(vg) < 16:
         raise WeishauptApiError(f"VG frame too short: {vg}")
 
@@ -155,6 +159,14 @@ def _response_frame_keys(response_capi: dict[str, Any]) -> list[str]:
             if key.startswith("N") and key[1:].isdigit()
         ),
         key=lambda item: int(item[1:]),
+    )
+
+
+def _single_frame_reply(capi: dict[str, Any]) -> bool:
+    """Reject ambiguous replies to a dedicated mode GET or SET."""
+    return (
+        str(capi.get("NN", 1)) in ("1", "01")
+        and _response_frame_keys(capi) == ["N01"]
     )
 
 
@@ -361,6 +373,14 @@ class WeishauptApiClient:
                 continue
 
             response_capi = response["CAPI"]
+            if (
+                len(batch) == 1
+                and WW_MODE_ADDRESS in address_to_param
+                and not _single_frame_reply(response_capi)
+            ):
+                failed_batches += 1
+                continue
+            seen_mode = False
             for response_key in _response_frame_keys(response_capi):
                 frame = response_capi[response_key]
                 vg_str = frame.get("VG") if isinstance(frame, dict) else None
@@ -377,6 +397,19 @@ class WeishauptApiClient:
                         err,
                     )
                     continue
+
+                # Never let the last of multiple mode frames decide a switch.
+                # CM05 may carry a two-byte error code regardless of GET size.
+                if (
+                    WW_MODE_ADDRESS in address_to_param
+                    and _parsed_address(parsed)[:4] == WW_MODE_ADDRESS[:4]
+                ):
+                    if seen_mode:
+                        key = address_to_param[WW_MODE_ADDRESS]["key"]
+                        results.pop(key, None)
+                        matched_keys.discard(key)
+                        continue
+                    seen_mode = True
 
                 # Check for error response
                 if parsed["cmd"] == CMD_ERROR:
@@ -578,19 +611,20 @@ class WeishauptApiClient:
             _LOGGER.debug("Empty response from device for write request")
             return False
 
-        if "CAPI" not in response:
-            _LOGGER.debug("No CAPI in write response: %s", response)
+        if not isinstance(response, dict) or not isinstance(response.get("CAPI"), dict):
+            _LOGGER.debug("Missing or invalid CAPI in write response")
             return False
 
         response_capi = response["CAPI"]
-        key = "N01"
-        if key not in response_capi:
-            _LOGGER.debug("Missing %s in write response", key)
+        is_mode = (mi, mx, ox, os_val, vs) == WW_MODE_ADDRESS
+        if is_mode and not _single_frame_reply(response_capi):
+            _LOGGER.debug("Ambiguous hot-water write response")
             return False
 
-        vg_str = response_capi[key].get("VG", "")
-        if not vg_str:
-            _LOGGER.debug("No VG in write response for %s", key)
+        frame = response_capi.get("N01")
+        vg_str = frame.get("VG") if isinstance(frame, dict) else None
+        if not isinstance(vg_str, str) or not vg_str:
+            _LOGGER.debug("No valid VG in write response for N01")
             return False
 
         try:
@@ -633,7 +667,12 @@ class WeishauptApiClient:
             )
             return False
 
-        if parsed["value_hex"] and parsed["value_int"] != value_int:
+        # Header-only ACKs do not echo a value. When a mode echo exists it
+        # must contain exactly one byte, even if a longer integer compares equal.
+        if parsed["value_hex"] and (
+            parsed["value_int"] != value_int
+            or (is_mode and len(parsed["value_hex"]) != 2 * vs)
+        ):
             _LOGGER.debug(
                 "Write ACK value mismatch for MI=0x%02x MX=0x%02x OX=0x%04x",
                 mi,

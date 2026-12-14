@@ -440,6 +440,52 @@ class ApiClientTests(unittest.IsolatedAsyncioTestCase):
         for payload in client.payloads:
             self.assertEqual(payload["CAPI"]["N01"]["VG"], "030200253302000103")
 
+    async def test_hot_water_ack_must_be_unambiguous_and_well_formed(self) -> None:
+        """Only CM04 at the requested address can acknowledge this SET."""
+        header = "0403002520020001"
+        ack = header + "02"
+        for reply in (
+            None, {"CAPI": None}, {"CAPI": {"N01": None}},
+            {"CAPI": {"N01": {"VG": 2}}},
+            {"CAPI": {"NN": 0, "N01": {"VG": ack}}},
+            capi_batch_response([ack, "05030025200200020001"]),
+            *(capi_batch_response([vg]) for vg in (
+                "020300252002000102", "050300252002000102",
+                "040200252002000102", "040301252002000102",
+                "040300254902000102", "040300252000000102",
+                "04030025200200020002", header + "01", header + "2",
+                header + "0002", header + "+2", header + " 2", header + "zz",
+            )),
+        ):
+            with self.subTest(reply=reply):
+                client = SequenceResponseClient([reply])
+                self.assertFalse(await client.write_parameter(3, 0, 0x2520, 2, 1, 2))
+                self.assertEqual(len(client.payloads), 1)
+
+        # A header-only ACK has no echo. The coordinator still needs a GET.
+        for vg in (header, ack):
+            client = SequenceResponseClient([capi_batch_response([vg])])
+            self.assertTrue(await client.write_parameter(3, 0, 0x2520, 2, 1, 2))
+            self.assertEqual(client.payloads[0]["CAPI"]["N01"]["VG"], "030300252002000102")
+
+    async def test_hot_water_get_rejects_conflicting_frames_and_preserves_zero(self):
+        mode = dict(key="mode", mi=3, mx=0, ox=0x2520, os=2, vs=1)
+        pump = dict(key="pump", mi=3, mx=0, ox=0x2551, os=2, vs=1)
+        for frames in (
+            ["020300252002000101", "020300252002000102"],
+            ["020300252002000102", "020300252002000101"],
+            ["0203002520020001+1"], ["0203002520020001 2"],
+            ["0203002520020002" + "0001"], ["0203002520020001"],
+            ["02030025200200010001"], ["020300254902000101"],
+        ):
+            with self.subTest(frames=frames):
+                client = SequenceResponseClient([
+                    capi_batch_response([*frames, "020300255102000100"])
+                ])
+                result = await client.read_parameters([mode, pump])
+                self.assertEqual(set(result), {"pump"})
+                self.assertEqual(result["pump"]["value_int"], 0)
+
     async def test_write_parameter_rejects_ack_address_mismatch(self) -> None:
         """Write ACK validation should reject mismatched register addresses."""
         client = SequenceResponseClient(

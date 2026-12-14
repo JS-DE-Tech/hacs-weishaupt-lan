@@ -55,6 +55,9 @@ CMD_RESPONSE_STRING = 0x12
 CMD_SET_STRING = 0x13
 CMD_ACK_STRING = 0x14
 
+# Persistent WW mode is a guarded control, even if a definition is renamed.
+WW_MODE_ADDRESS = (0x03, 0x00, 0x2520, 0x02, 1)
+
 # Source identifiers
 SRC_DDC = "DDC"
 SRC_SYS = "SYS"

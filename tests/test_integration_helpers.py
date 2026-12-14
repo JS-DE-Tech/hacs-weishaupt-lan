@@ -855,11 +855,34 @@ class IntegrationHelperTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertNotIn("sg_device_clock_drift", result)
         self.assertNotIn("sg_device_time", result)
+        for key, reading in self._clock_read_results().items():
+            self.assertEqual(result[key], reading)
 
         self.assertNotIn(
             "sg_device_clock_drift",
             coordinator._last_good_dynamic_data,
         )
+
+    async def test_clock_display_survives_write_but_not_incomplete_next_poll(self):
+        complete = self._clock_read_results()
+        incomplete = dict(complete)
+        incomplete.pop("sg_uhrzeit_minuten")
+        coordinator = self._make_clock_coordinator([(complete, 0), (incomplete, 1)])
+        self.addAsyncCleanup(coordinator.async_stop_pending_operations)
+        coordinator.data = await self._poll_clock_at_fixed_time(coordinator)
+        coordinator.client.write_parameter = AsyncMock(return_value=True)
+        await coordinator.async_enqueue_write(sensor_definition_by_key("sg_systembetriebsart"), 3)
+        await coordinator._write_debounce_task
+        for snapshot in (coordinator.data, await coordinator._async_update_data()):
+            for key, reading in complete.items():
+                self.assertEqual(snapshot[key], reading)
+            self.assertTrue(coordinator_module.CLOCK_DATA_KEYS.isdisjoint(
+                coordinator._last_good_dynamic_data
+            ))
+        await coordinator._post_write_refresh_task
+        coordinator.data = await self._poll_clock_at_fixed_time(coordinator)
+        for snapshot in (coordinator.data, coordinator._cached_data()):
+            self.assertTrue(coordinator_module.CLOCK_DATA_KEYS.isdisjoint(snapshot))
 
     async def test_clock_drift_invalid_timezone_is_unavailable(self):
         """An invalid configured timezone must not produce drift."""
@@ -1352,6 +1375,319 @@ class IntegrationHelperTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(coordinator.async_stop_pending_operations)
         return coordinator, client, definition
 
+    def _hot_water_with_details(self):
+        coordinator, client, mode = self._hot_water_fixture()
+        status = "sg_status_warmwasser"
+        setpoint = "sg_wwsolltemperatur_aktuell"
+        coordinator.polled_sensor_definitions.extend(
+            sensor_definition_by_key(key) for key in (status, setpoint)
+        )
+        coordinator.data.update({status: {"value_int": 1}, setpoint: {"value_int": 600}})
+        coordinator._last_good_dynamic_data.update(coordinator.data)
+        coordinator.data.update(self._clock_read_results())
+        return coordinator, client, mode, status, setpoint
+
+    async def test_hot_water_reads_real_details_before_full_refresh_in_both_directions(self):
+        for before, target, state, temp in ((1, 2, 0, 80), (2, 1, 2, 450)):
+            with self.subTest(target=target):
+                coordinator, _, mode, status, setpoint = self._hot_water_with_details()
+                coordinator.client = client = integration.WeishauptApiClient("test", "", "")
+                header = "03002520020001"
+                client._post = AsyncMock(side_effect=[
+                    {"CAPI": {"NN": 1, "N01": {"VG": f"02{header}{before:02x}"}}},
+                    {"CAPI": {"NN": 1, "N01": {"VG": f"04{header}{target:02x}"}}},
+                    {"CAPI": {"NN": 1, "N01": {"VG": f"02{header}{target:02x}"}}},
+                    {"CAPI": {"NN": 2,
+                              "N01": {"VG": f"020300252c020002{temp:04x}"},
+                              "N02": {"VG": f"0203002569020001{state:02x}"}}},
+                ])
+                with patch.object(
+                    coordinator, "async_set_updated_data", wraps=coordinator.async_set_updated_data
+                ) as publish:
+                    await coordinator.async_enqueue_write(mode, target)
+                    await asyncio.sleep(0)
+                    self.assertEqual(coordinator.refresh_calls, 0)
+                    self.assertEqual(publish.call_count, 2)
+                    for call in publish.call_args_list:
+                        for key, reading in self._clock_read_results().items():
+                            self.assertEqual(call.args[0][key], reading)
+                self.assertEqual(client._post.await_count, 4)
+                self.assertEqual(client._post.await_args.args[0]["CAPI"], {
+                    "NN": 2, "N01": {"VG": "010300256902000100"},
+                    "N02": {"VG": "010300252c0200020000"},
+                })
+                for snapshot in (coordinator.data, await coordinator._async_update_data()):
+                    self.assertEqual(snapshot[mode.key]["value_int"], target)
+                    self.assertEqual(snapshot[status]["value_int"], state)
+                    self.assertEqual(snapshot[setpoint]["value_int"], temp)
+                await coordinator._post_write_refresh_task
+                self.assertEqual(coordinator.refresh_calls, 1)
+
+    async def test_hot_water_optional_detail_failure_keeps_confirmation_and_refresh(self):
+        for details in (asyncio.TimeoutError(), {}, {"sg_status_warmwasser": {"value_int": 255},
+                                                    "sg_wwsolltemperatur_aktuell": {"value_int": 0x8000}}):
+            with self.subTest(details=details):
+                coordinator, client, mode, status, setpoint = self._hot_water_with_details()
+                client.read_parameters.side_effect = [
+                    {mode.key: {"value_int": 1}}, {mode.key: {"value_int": 2}}, details,
+                ]
+                await coordinator.async_enqueue_write(mode, 2)
+                await coordinator._post_write_refresh_task
+                self.assertEqual(coordinator.refresh_calls, 1)
+                client.write_parameter.assert_awaited_once()
+                self.assertEqual(coordinator.data[mode.key]["value_int"], 2)
+                self.assertEqual(coordinator.data[status]["value_int"], 1)
+                self.assertEqual(coordinator.data[setpoint]["value_int"], 600)
+
+    async def test_hot_water_no_early_detail_read_after_failed_ack(self):
+        coordinator, client, mode, _, _ = self._hot_water_with_details()
+        client.read_parameters.side_effect = [{mode.key: {"value_int": 1}}]
+        client.write_parameter.return_value = False
+        with self.assertRaises(integration.WeishauptApiError):
+            await coordinator.async_enqueue_write(mode, 2)
+        await coordinator._post_write_refresh_task
+        client.read_parameters.assert_awaited_once()
+        self.assertNotIn(mode.key, coordinator.data)
+        for key, reading in self._clock_read_results().items():
+            self.assertEqual(coordinator.data[key], reading)
+        self.assertEqual(coordinator.refresh_calls, 1)
+
+    async def test_hot_water_old_full_poll_cannot_revert_early_details(self):
+        coordinator, client, mode, status, setpoint = self._hot_water_with_details()
+        started, release = asyncio.Event(), asyncio.Event()
+        old = dict(coordinator.data)
+
+        async def old_poll(_params):
+            started.set()
+            await release.wait()
+            return old
+
+        client.read_parameters = old_poll
+        poll = asyncio.create_task(coordinator._async_update_data())
+        await asyncio.wait_for(started.wait(), 1)
+        client.read_parameters = AsyncMock(side_effect=[
+            {mode.key: {"value_int": 1}}, {mode.key: {"value_int": 2}},
+            {status: {"value_int": 0}, setpoint: {"value_int": 80}},
+        ])
+        await coordinator.async_enqueue_write(mode, 2)
+        await coordinator._post_write_refresh_task
+        release.set()
+        result = await asyncio.wait_for(poll, 1)
+        self.assertEqual(result[mode.key]["value_int"], 2)
+        self.assertEqual(result[status]["value_int"], 0)
+        self.assertEqual(result[setpoint]["value_int"], 80)
+
+    async def test_hot_water_slow_detail_read_does_not_block_full_poll(self):
+        coordinator, client, mode, status, _ = self._hot_water_with_details()
+        cancelled = asyncio.Event()
+
+        async def read(params):
+            if len(params) == 1:
+                return {mode.key: {"value_int": 2 if client.write_parameter.await_count else 1}}
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+
+        client.read_parameters = read
+        await coordinator.async_enqueue_write(mode, 2)
+        await asyncio.wait_for(coordinator._post_write_refresh_task, 1)
+        self.assertTrue(cancelled.is_set())
+        self.assertEqual(coordinator.data[status]["value_int"], 1)
+        self.assertEqual(coordinator.refresh_calls, 1)
+        self.assertFalse(coordinator._post_write_settling)
+
+    async def test_new_write_discards_cancelled_hot_water_detail_reply(self):
+        coordinator, client, mode, status, _ = self._hot_water_with_details()
+        started = asyncio.Event()
+
+        async def read(params):
+            if len(params) == 1:
+                return {mode.key: {"value_int": 2 if client.write_parameter.await_count else 1}}
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                # Model a transport that returns a response despite cancellation.
+                return {status: {"value_int": 0}}
+
+        client.read_parameters = read
+        await coordinator.async_enqueue_write(mode, 2)
+        await asyncio.wait_for(started.wait(), 1)
+        previous = coordinator._post_write_refresh_task
+        await coordinator.async_enqueue_write(sensor_definition_by_key("sg_systembetriebsart"), 3)
+        await coordinator._write_debounce_task
+        await asyncio.wait_for(previous, 1)
+        await coordinator._post_write_refresh_task
+        self.assertEqual(coordinator.data[status]["value_int"], 1)
+        self.assertEqual(coordinator.refresh_calls, 1)
+
+    async def test_hot_water_verifies_both_directions_through_the_api(self):
+        """Exercise frame encoding, matching, queue and publication together."""
+        for before, target in ((1, 2), (2, 1)):
+            with self.subTest(target=target):
+                coordinator, _, mode = self._hot_water_fixture()
+                coordinator.data = {
+                    mode.key: {"value_int": before},
+                    "sg_device_clock_drift": {"value_int": 0},
+                    "sg_pumpe_warmwasser": {"value_int": 0},
+                }
+                coordinator.client = client = integration.WeishauptApiClient("test", "", "")
+                header = "03002520020001"
+                get = "01" + header + "00"
+                write = "03" + header + f"{target:02x}"
+                client._post = AsyncMock(side_effect=[
+                    {"CAPI": {"NN": 1, "N01": {"VG": vg}}} for vg in (
+                        f"02{header}{before:02x}", f"04{header}{target:02x}",
+                        f"02{header}{before:02x}", f"02{header}{target:02x}",
+                    )
+                ])
+                with patch.object(
+                    coordinator, "async_set_updated_data", wraps=coordinator.async_set_updated_data
+                ) as publish:
+                    await coordinator.async_enqueue_write(mode, target)
+                    publish.assert_called_once()
+                self.assertEqual(
+                    [call.args[0]["CAPI"] for call in client._post.await_args_list],
+                    [{"NN": 1, "N01": {"VG": vg}} for vg in (get, write, get, get)],
+                )
+                self.assertEqual(coordinator.data[mode.key]["value_int"], target)
+                self.assertEqual(coordinator.data["sg_pumpe_warmwasser"]["value_int"], 0)
+                self.assertNotIn("sg_device_clock_drift", coordinator.data)
+
+    async def test_hot_water_ambiguous_preflight_never_reaches_set(self):
+        for capi in (
+            {"NN": 2, "N01": {"VG": "020300252002000101"},
+             "N02": {"VG": "020300252002000102"}},
+            {"NN": 0, "N01": {"VG": "020300252002000101"}},
+            {"NN": 1, "N01": {"VG": "05030025200200020001"}},
+            {"NN": 1, "N01": {"VG": "0203002520020001+1"}},
+        ):
+            with self.subTest(capi=capi):
+                coordinator, _, mode = self._hot_water_fixture()
+                coordinator.client = client = integration.WeishauptApiClient("test", "", "")
+                client._post = AsyncMock(return_value={"CAPI": capi})
+                with self.assertRaises(integration.WeishauptApiError):
+                    await coordinator.async_enqueue_write(mode, 2)
+                client._post.assert_awaited_once()
+                self.assertEqual(client._post.await_args.args[0]["CAPI"]["N01"]["VG"],
+                                 "010300252002000100")
+                self.assertNotIn(mode.key, coordinator.data)
+
+    async def test_hot_water_write_interrupted_does_not_retry_or_block_next_target(self):
+        coordinator, client, mode = self._hot_water_fixture(1)
+        other = sensor_definition_by_key("sg_systembetriebsart")
+        client.write_parameter.side_effect = [
+            coordinator_module.WeishauptConnectionError("lost ACK"), True,
+        ]
+        pending = asyncio.create_task(coordinator.async_enqueue_write(mode, 2))
+        await asyncio.sleep(0)
+        await coordinator.async_enqueue_write(other, 3)
+        with self.assertRaises(integration.WeishauptApiError):
+            await asyncio.wait_for(pending, timeout=1)
+        self.assertNotIn(mode.key, coordinator.data)
+        self.assertEqual(coordinator.data[other.key]["value_int"], 3)
+        self.assertEqual(
+            [call.kwargs["ox"] for call in client.write_parameter.await_args_list],
+            [mode.ox, other.ox],
+        )
+        client.read_parameters.assert_awaited_once()
+
+    async def test_hot_water_failed_retry_never_publishes_first_stale_reply(self):
+        for last in (1, None, 0, 3, 255, True, 2.0, "2", asyncio.TimeoutError()):
+            with self.subTest(last=last):
+                coordinator, client, mode = self._hot_water_fixture()
+                old = {mode.key: {"value_int": 1}}
+                coordinator._last_good_dynamic_data.update(old)
+                final = last if isinstance(last, Exception) else {mode.key: {"value_int": last}}
+                client.read_parameters.side_effect = [old, old, final]
+                with self.assertRaises(integration.WeishauptApiError):
+                    await coordinator.async_enqueue_write(mode, 2)
+                client.write_parameter.assert_awaited_once()
+                self.assertEqual(client.read_parameters.await_count, 3)
+                self.assertNotIn(mode.key, coordinator.data)
+                self.assertNotIn(mode.key, coordinator._cached_data())
+
+    async def test_hot_water_missing_after_disconnect_recovers_on_a_new_poll(self):
+        coordinator, _, mode = self._hot_water_fixture()
+        coordinator.client = client = integration.WeishauptApiClient("test", "", "")
+        client._post = AsyncMock(side_effect=[
+            {"CAPI": {"NN": 1, "N01": {"VG": "020300252002000101"}}},
+            {"CAPI": {"NN": 1, "N01": {"VG": "040300252002000102"}}},
+            coordinator_module.WeishauptConnectionError("offline"),
+            coordinator_module.WeishauptConnectionError("offline"),
+            {"CAPI": {"NN": 1, "N01": {"VG": "020300252002000102"}}},
+        ])
+        with self.assertRaises(integration.WeishauptApiError):
+            await coordinator.async_enqueue_write(mode, 2)
+        self.assertNotIn(mode.key, await coordinator._async_update_data())
+        self.assertEqual(client._post.await_count, 4)
+        await asyncio.wait_for(coordinator._post_write_refresh_task, timeout=1)
+        self.assertEqual(coordinator.refresh_calls, 1)
+        fresh = await coordinator._async_update_data()
+        self.assertEqual(fresh[mode.key]["value_int"], 2)
+        self.assertEqual(
+            [call.args[0]["CAPI"]["N01"]["VG"][:2] for call in client._post.await_args_list],
+            ["01", "03", "01", "01", "01"],
+        )
+
+    async def test_hot_water_address_cannot_bypass_queue_guards(self):
+        coordinator, client, mode = self._hot_water_fixture()
+        for definition, value in (
+            (replace(mode, key="alias"), 2), (replace(mode, key="alias", vs=2), 2),
+            (replace(mode, ox=0x2549), 1), (mode, True), (mode, 2.0),
+        ):
+            with self.subTest(definition=definition.key, value=value):
+                with self.assertRaises(integration.WeishauptApiError):
+                    await coordinator.async_enqueue_write(definition, value)
+        self.assertFalse(coordinator._write_queue)
+        client.write_parameter.assert_not_awaited()
+        client.read_parameters.assert_not_awaited()
+
+    async def test_hot_water_cancelled_before_set_does_not_send_late_command(self):
+        coordinator, client, mode = self._hot_water_fixture()
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def preflight(_params):
+            started.set()
+            await release.wait()
+            return {mode.key: {"value_int": 1}}
+
+        client.read_parameters = preflight
+        pending = asyncio.create_task(coordinator.async_enqueue_write(mode, 2))
+        await asyncio.wait_for(started.wait(), timeout=1)
+        pending.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await pending
+        release.set()
+        await asyncio.wait_for(coordinator._write_debounce_task, timeout=1)
+        client.write_parameter.assert_not_awaited()
+        self.assertIsNone(coordinator._ww_result)
+
+    async def test_hot_water_cancelled_after_set_still_verifies_without_resending(self):
+        coordinator, client, mode = self._hot_water_fixture()
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def read(_params):
+            if not client.write_parameter.await_count:
+                return {mode.key: {"value_int": 1}}
+            started.set()
+            await release.wait()
+            return {mode.key: {"value_int": 2}}
+
+        client.read_parameters = read
+        pending = asyncio.create_task(coordinator.async_enqueue_write(mode, 2))
+        await asyncio.wait_for(started.wait(), timeout=1)
+        pending.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await pending
+        with self.assertRaises(integration.WeishauptApiError):
+            await coordinator.async_enqueue_write(mode, 1)
+        release.set()
+        await asyncio.wait_for(coordinator._write_debounce_task, timeout=1)
+        client.write_parameter.assert_awaited_once()
+        self.assertEqual(coordinator.data[mode.key]["value_int"], 2)
+
     async def test_hot_water_ack_then_stale_read_retries_only_the_read(self):
         coordinator, client, definition = self._hot_water_fixture(1, 1, 2)
         await coordinator.async_enqueue_write(definition, 2)
@@ -1430,6 +1766,94 @@ class IntegrationHelperTests(unittest.IsolatedAsyncioTestCase):
         release.set()
         result = await poll
         self.assertEqual(result[definition.key]["value_int"], 2)
+
+    async def test_poll_delayed_in_network_diagnostics_yields_to_hot_water(self):
+        coordinator, client, mode = self._hot_water_fixture(1, 2)
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def diagnostics():
+            started.set()
+            await release.wait()
+            return {}
+
+        coordinator.network_refresh_callback = diagnostics
+        poll = asyncio.create_task(coordinator._async_update_data())
+        await asyncio.wait_for(started.wait(), timeout=1)
+        await coordinator.async_enqueue_write(mode, 2)
+        release.set()
+        result = await asyncio.wait_for(poll, timeout=1)
+        self.assertEqual(result[mode.key]["value_int"], 2)
+        self.assertEqual(client.read_parameters.await_count, 2)
+
+    async def test_old_poll_cannot_reenable_unconfirmed_mode(self):
+        coordinator, client, mode = self._hot_water_fixture()
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def old_poll(_params):
+            started.set()
+            await release.wait()
+            return {mode.key: {"value_int": 1}}
+
+        client.read_parameters = old_poll
+        poll = asyncio.create_task(coordinator._async_update_data())
+        await asyncio.wait_for(started.wait(), timeout=1)
+        client.read_parameters = AsyncMock(side_effect=[
+            {mode.key: {"value_int": 1}}, {}, {},
+        ])
+        with self.assertRaises(integration.WeishauptApiError):
+            await coordinator.async_enqueue_write(mode, 2)
+        release.set()
+        self.assertNotIn(mode.key, await asyncio.wait_for(poll, timeout=1))
+        self.assertNotIn(mode.key, coordinator._cached_data())
+
+    async def test_stale_poll_cannot_revert_other_ack_in_same_hot_water_queue(self):
+        coordinator, client, mode = self._hot_water_fixture()
+        other = sensor_definition_by_key("sg_systembetriebsart")
+        pump = sensor_definition_by_key("sg_pumpe_warmwasser")
+        coordinator.polled_sensor_definitions.extend([other, pump])
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def old_poll(_params):
+            started.set()
+            await release.wait()
+            return {
+                mode.key: {"value_int": 1}, other.key: {"value_int": 1},
+                pump.key: {"value_int": 0},
+            }
+
+        client.read_parameters = old_poll
+        poll = asyncio.create_task(coordinator._async_update_data())
+        await asyncio.wait_for(started.wait(), timeout=1)
+        client.read_parameters = AsyncMock(side_effect=[
+            {mode.key: {"value_int": raw}} for raw in (1, 2)
+        ])
+        await coordinator.async_enqueue_write(other, 3)
+        await coordinator.async_enqueue_write(mode, 2)
+        release.set()
+        result = await asyncio.wait_for(poll, timeout=1)
+        self.assertEqual(result[mode.key]["value_int"], 2)
+        self.assertEqual(result[other.key]["value_int"], 3)
+        self.assertEqual(result[pump.key]["value_int"], 0)
+
+    async def test_hot_water_unload_during_readback_aborts_confirmation(self):
+        coordinator, client, mode = self._hot_water_fixture()
+        started = asyncio.Event()
+
+        async def read(_params):
+            if not client.write_parameter.await_count:
+                return {mode.key: {"value_int": 1}}
+            started.set()
+            await asyncio.Event().wait()
+
+        client.read_parameters = read
+        pending = asyncio.create_task(coordinator.async_enqueue_write(mode, 2))
+        await asyncio.wait_for(started.wait(), timeout=1)
+        await coordinator.async_stop_pending_operations()
+        with self.assertRaises(integration.WeishauptApiError):
+            await asyncio.wait_for(pending, timeout=1)
+        client.write_parameter.assert_awaited_once()
+        self.assertEqual(coordinator.data[mode.key]["value_int"], 1)
+        self.assertEqual(coordinator.refresh_calls, 0)
 
     async def test_setup_preserves_legacy_hk_sensors_and_user_names(self) -> None:
         """Even obsolete HK2/HK3 sensor records belong to the user."""

@@ -35,13 +35,24 @@ Some readings and controls may require additional sensors or automations.
 > [!WARNING]
 > Use this integration at your own risk. Some entities can write values to the heating system. Always verify changes directly on your installation.
 
-## Version 0.6.0
+## Version 0.6.1
+
+The persistent **Warmwasser** switch now requests operating status and the
+active temperature target as soon as the mode is confirmed and the write
+queue drains. In one field test, status followed the confirmed switch by
+0.48 seconds when turning off and 0.45 seconds when turning on. The
+confirmation step itself still takes time. The device date and time remain
+visible during writes. No entity migration is needed.
+
+See the [0.6.1 upgrade guide, register checks and field results](docs/release-0.6.1.md).
+
+### Upgrading from a version before 0.6.0
 
 Existing sensor names and unique IDs stay unchanged. **WTC Abgastemperatur**
 and **WTC Rücklauftemperatur** now use the correct registers. Review automations
 that previously compensated for the swapped values. Historical states are unchanged.
 
-This release adds up to 25 entities, including 12 HK1 settings, two boiler
+Version 0.6.0 added up to 25 entities, including 12 HK1 settings, two boiler
 readings, optional clock drift, nine opt-in WTC diagnostics and a persistent
 hot-water switch. See the [upgrade and validation guide](docs/release-0.6.0.md).
 
@@ -235,22 +246,28 @@ integration keeps a conservative minimum gap of **300 ms** between completed
 requests and the next request start. Regular read batches remain capped at five
 VG frames.
 
-Writable select, number, and one-shot button entities are queued centrally in
-the coordinator. Rapid changes are debounced for **750 ms**; repeated writes to
-the same register keep only the newest pending value, while writes to different
-registers are still sent one at a time in order.
+The coordinator queues writes centrally and debounces them for **750 ms**.
+Select, number and one-shot button requests keep the latest pending value
+for each register. A second persistent hot-water command is rejected while
+one is pending. The queue sends commands one at a time in order.
 
-After the final queued write is acknowledged, the integration waits for a
-**10-second** quiet period and then requests one coordinator refresh. During
-queued writes and the post-write settling window, ordinary full polling reads
-are skipped and Home Assistant keeps showing the last-good coordinator data.
-Acknowledged configured target values are reflected optimistically, but actual
-state mirrors are not fabricated until a real device poll confirms them.
+Once the queue drains, including any hot-water verification, the integration
+waits **10 seconds** before requesting a full refresh. New polls use cached
+measurements during this period and while writes are pending. A poll already
+in progress cannot overwrite a target queued since it started. Selects and
+numbers reflect acknowledged settings immediately. The persistent hot-water
+switch waits for a matching readback. After confirmation and queue drain,
+one early GET reads the actual hot-water status and active setpoint together
+during the existing 10-second wait. Only configured registers are requested.
+The switch does not predict either value. A failed early read leaves the
+confirmed mode intact and the full refresh scheduled. An older poll cannot
+replace those two readings with values from before the command.
 
 If a later dynamic read batch times out or returns no data, previously valid
 dynamic values are preserved. This avoids unrelated entities becoming
 unavailable because one batch failed temporarily. A missing hot-water mode
-makes the new switch unavailable. Device clock readings also require fresh data.
+makes the new switch unavailable. A full poll with incomplete clock data
+invalidates the date and time together.
 
 ## Optional Experimental WTC Diagnostics
 
@@ -378,6 +395,11 @@ an offset change or more than 60 seconds is discarded for clock purposes.
 Ambiguous and nonexistent local times are unavailable. Other failed batches
 do not invalidate a complete sample.
 
+While a write is pending, a skipped poll or a single-target update keeps
+the last complete date and time on display. The displayed clock advances
+on the next valid full poll. The optional timestamp and drift still require
+a fresh measurement. Clock components from different polls are never combined.
+
 `sg_device_clock_drift` compares the device time with the midpoint of the
 refresh rounded down to the minute. A positive value means the device is
 ahead. The unit is seconds, with one-minute resolution. Polling latency can
@@ -479,7 +501,16 @@ Entities include:
 The persistent switch is disabled by default. A contributor verified the mode
 register on a WTC-GB 15-B. The switch checks the current mode before sending a
 command and waits for an acknowledgement and delayed readback. See the
-[hot-water switch guide](docs/release-0.6.0.md#persistent-hot-water-switch).
+[hot-water switch guide](docs/release-0.6.1.md#hot-water-mode-and-operating-status).
+
+Only enable the switch after checking that the controller offers exactly
+**Ein** and **Aus** for the selected hot-water circuit. Leave it disabled
+on controllers with an additional **Automatik** mode or an unverified
+mapping. An enabled switch can be targeted by existing area or group actions.
+Check these before enabling it. An unconfirmed change raises an action error
+and leaves the switch unavailable until a fresh valid poll. Check the
+controller before trying again. Disabling the entity does not restore the
+previous setting.
 
 The existing hot-water push register is a one-shot action and must not be used as a permanent on/off switch.
 

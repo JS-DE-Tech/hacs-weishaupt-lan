@@ -314,8 +314,21 @@ The push button requests one heating cycle and the pump sensor reports pump stat
 For the persistent mode, the integration checks a fresh reading first and
 skips an unchanged target. After a matching acknowledgement it reads back
 the mode after 10 seconds. If needed, it reads once more 5 seconds later.
-It never automatically resends the command. Verification on other installations
-remains open. See the [switch notes](release-0.6.0.md#persistent-hot-water-switch).
+It never automatically resends the command. A mode ACK must have the matching
+address and VS. If it echoes the target, the echo must be exactly one byte.
+An ACK alone cannot set the switch state. Ambiguous replies or a failed
+confirmation leave the mode unavailable until a fresh valid poll.
+
+The [contributor's 0.6.0 retest](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/pull/20#issuecomment-7681212274)
+confirmed both directions on a WTC-GB 15-B K. The stale-read retry still needs
+a field trace. Verify the mapping on each controller and firmware. The
+[WTC-GW 15–32-C manual, section 6.5.4](https://www.weishaupt.de/uploads/tx_weishaupt_documents/documents/83334701.pdf#page=56)
+lists a third mode. Leave this binary switch disabled on such installations.
+After confirmation, the integration requests status (`03/00/2569/02`, VS 1)
+and the active setpoint (`03/00/252C/02`, VS 2) together during the wait
+for a full refresh. A late poll cannot undo these readings. The switch
+value alone cannot predict the setpoint, pump operation or a standby state.
+See the [0.6.1 timing measurements and limitations](release-0.6.1.md#field-results).
 
 ## WTC Boiler Registers
 

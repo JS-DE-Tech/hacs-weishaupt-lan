@@ -320,6 +320,35 @@ class SensorEntityTests(unittest.IsolatedAsyncioTestCase):
             await switch.async_turn_off()
         coordinator.async_enqueue_write.assert_awaited_with(sensor_by_key(key), 2)
 
+    async def test_switch_and_mode_poll_follow_the_hot_water_group(self):
+        for enabled in (False, True):
+            with self.subTest(ww_group=enabled):
+                coordinator, entry = self._migration_fixture()
+                groups = {"system", "wtc", "ww"} if enabled else {"system", "wtc"}
+                coordinator.sensor_definitions = heating_circuits.build_sensor_definitions(
+                    [1, 2, 3], groups, include_experimental_hk_candidates=True
+                )
+                coordinator.extended_experimental_wtc_registers = list(
+                    sensors.EXTENDED_EXPERIMENTAL_WTC_REGISTERS
+                )
+                polled = heating_circuits.build_polled_sensor_definitions(
+                    coordinator.sensor_definitions
+                )
+                modes = [s.key for s in polled if (s.mi, s.mx, s.ox, s.os) == (3, 0, 0x2520, 2)]
+                self.assertEqual(modes, ["sg_betriebsart_warmwasser"] if enabled else [])
+                entities = await self._add_migration_entities(
+                    coordinator, entry,
+                    [switch_platform, button_platform, select_platform, number_platform, sensor],
+                )
+                switches = [e._attr_unique_id for e in entities if isinstance(
+                    e, switch_platform.WeishauptWarmwasserSwitch
+                )]
+                self.assertEqual(switches, [f"{entry.entry_id}_{key}" for key in modes])
+                ids = [e._attr_unique_id for e in entities]
+                self.assertEqual(len(ids), len(set(ids)))
+                self.assertEqual(ids.count(f"{entry.entry_id}_sg_warmwasser_push"), int(enabled))
+                coordinator.async_enqueue_write.assert_not_awaited()
+
     async def test_extended_wtc_is_read_only_and_retains_zeros_and_raw_codes(self):
         catalog = sensors.EXTENDED_EXPERIMENTAL_WTC_REGISTERS
         cases = {
@@ -410,6 +439,12 @@ class SensorEntityTests(unittest.IsolatedAsyncioTestCase):
         registry_before = copy.deepcopy(self.registry.devices)
         config_before = copy.deepcopy((entry.data, entry.options))
         entities_before = {
+            "entry-123_sg_betriebsart_warmwasser": {
+                "entity_id": "switch.existing_hot_water", "disabled_by": None,
+                "name": "Custom hot water", "device_id": self.registry.devices[
+                    (entry.entry_id, ("weishaupt_wtc_lan", "entry-123_ww"))
+                ].id,
+            },
             "entry-123_wtc_anlagendruck": {
                 "entity_id": "sensor.existing_pressure", "disabled_by": "user",
                 "name": "Custom pressure", "device_id": self.registry.devices[

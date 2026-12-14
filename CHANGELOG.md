@@ -3,9 +3,19 @@
 This history covers all [published releases](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/releases).
 The [integration manifest](custom_components/weishaupt_wtc_lan/manifest.json) shows the code version on this branch.
 
-## Unreleased
+## 0.6.1 - 2026-12-14
+
+### Changed
+- After hot-water confirmation, read the reported operating status and active target temperature in one small request while the full refresh is pending. See the [timing comparison and upgrade notes](docs/release-0.6.1.md).
+- Keep the last complete device date and time visible during writes and skipped polls. Timestamp and drift still require a fresh sample.
+
+### Fixed
+- Reject malformed or conflicting persistent hot-water replies. Keep an unconfirmed mode unavailable until a fresh poll and skip cancelled commands before handing the SET to the client (#20).
+- Prevent an older poll from overwriting queued targets, hot-water status or the active target temperature. Preserve unrelated readings, including zero.
+- Reject invalid hexadecimal frames. Keep the existing single-write policy even when verification fails.
 
 ### Documentation
+- Documented device compatibility, the distinction between hot-water mode and operating status, and field checks for [#20](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/pull/20). Thanks to @clemens7haar for the original implementation and hardware retest.
 - Added a [Home Assistant dashboard example](README.md#example-home-assistant-dashboard) to the README with a full-size screenshot. The dashboard and its “NOT AUS” button are specific to that installation.
 
 ## 0.6.0 - 2026-12-13
