@@ -3,6 +3,11 @@
 This history covers all [published releases](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/releases).
 The [integration manifest](custom_components/weishaupt_wtc_lan/manifest.json) shows the code version on this branch.
 
+## Unreleased
+
+### Added
+- Show the measured room temperature for each heating circuit with an assigned room sensor. Verified on HK1 with a WEM-RG1.
+
 ## 0.6.1 - 2026-12-14
 
 ### Changed

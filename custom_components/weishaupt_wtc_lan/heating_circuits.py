@@ -70,6 +70,7 @@ HK1_SENSOR_KEYS = {
     "sg_raumsolltemperatur_normal",
     "sg_raumsolltemperatur_absenk",
     "sg_raumsolltemperatur_aktuell",
+    "sg_raumisttemperatur",
     "sg_niveauanhebung_aussentemperatur_hk1",
     "sg_warmwasserprioritaet_hk1",
     "sg_raumsolltemperatur_heizgrenze_hk1",
