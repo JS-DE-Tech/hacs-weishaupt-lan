@@ -691,6 +691,28 @@ class SensorEntityTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(entity.native_value, expected)
                     self.assertEqual(entity._attr_unique_id, f"entry-123_{key}")
 
+    def test_measured_room_temperature_per_heating_circuit(self) -> None:
+        """Decode WEM-RG1 readings and keep missing room sensors unavailable."""
+        definitions = heating_circuits.build_sensor_definitions([1, 2, 3], {"system"})
+        rooms = [d for d in definitions if d.ox == 0x258B]
+        self.assertEqual(len(rooms), 3)
+        for mx, (prefix, suffix) in enumerate((("sg", "hk1"), ("hk", "hk"), ("hk3", "hk3"))):
+            key = f"{prefix}_raumisttemperatur"
+            definition = next(d for d in rooms if d.key == key)
+            self.assertEqual((definition.mi, definition.mx, definition.os, definition.vs), (2, mx, 2, 2))
+            self.assertTrue(definition.poll)
+            coordinator = SimpleNamespace(data={}, system_device_id="root")
+            entity = sensor.WeishauptSensorEntity(
+                coordinator, definition, SimpleNamespace(entry_id="test", data={}),
+            )
+            self.assertEqual(entity.device_info["identifiers"], {("weishaupt_wtc_lan", f"test_{suffix}")})
+            self.assertFalse(entity.available)
+            for raw, expected in ((0x00CF, 20.7), (0x00D4, 21.2), (0x8000, None), (0, 0.0), (0xFFF6, -1.0)):
+                with self.subTest(key=key, raw=raw):
+                    coordinator.data[key] = {"value_int": raw, "value_hex": f"{raw:04x}"}
+                    self.assertEqual(entity.available, expected is not None)
+                    self.assertEqual(entity.native_value, expected)
+
     def test_hk_pumps_are_normal_readonly_on_their_circuit_devices(self) -> None:
         """Controller pump states belong to HK2/HK3 without an experimental option."""
         for opted_in in (False, True):

@@ -215,12 +215,27 @@ keys are independent of the display names in Home Assistant.
 | `raumsolltemperatur_normal` | Normal room target temperature | `0x253A` | `0x02` | `2` | × `0.1 °C` | Confirmed |
 | `raumsolltemperatur_absenk` | Reduced room target temperature | `0x2539` | `0x02` | `2` | × `0.1 °C` | Confirmed |
 | `raumsolltemperatur_aktuell` | Current room target temperature | `0x2558` | `0x02` | `2` | × `0.1 °C` | Confirmed |
+| `raumisttemperatur` | Measured room temperature | `0x258B` | `0x02` | `2` | signed × `0.1 °C` | HK1 confirmed, HK2/HK3 software-tested |
 | `vorlaufsolltemperatur_komfort` | Comfort flow target temperature | `0x256B` | `0x02` | `2` | × `0.1 °C` | Confirmed |
 | `vorlaufsolltemperatur_normal` | Normal flow target temperature | `0x256A` | `0x02` | `2` | × `0.1 °C` | Confirmed |
 | `vorlaufsolltemperatur_absenk` | Reduced flow target temperature | `0x2569` | `0x02` | `2` | × `0.1 °C` | Confirmed |
 | `vorlaufsolltemperatur_sonderniveau` | Special-level flow target temperature | `0x252C` | `0x02` | `2` | × `0.1 °C` | Confirmed |
 | `vorlaufsolltemperatur_aktuell` | Current flow target temperature | `0x2559` | `0x02` | `2` | × `0.1 °C` | Confirmed |
 | `vorlaufisttemperatur` | Current flow temperature | `0x2507` | `0x02` | `2` | × `0.1 °C` | Confirmed |
+
+### Measured room temperature
+
+On a WTC-GW 25-B with a WEM-RG1 assigned to HK1, two readings from
+`010200258b0200020000` matched the display as the room sensor warmed up.
+
+| Response VG | Raw | Display |
+|---|---:|---:|
+| `020200258b02000200cf` | 207 | 20.7 °C |
+| `020200258b02000200d4` | 212 | 21.2 °C |
+
+The sensor uses the heating circuit address (`MI=02`, `MX=00/01/02` for
+HK1/HK2/HK3). A missing reading or `0x8000` makes the entity unavailable.
+Raw zero represents 0.0 °C.
 
 ### Read-only HK1 settings in 0.6.0
 

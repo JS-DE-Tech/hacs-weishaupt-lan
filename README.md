@@ -444,8 +444,15 @@ Entities include:
 - summer/winter changeover
 - current status
 - room target temperatures: comfort, normal, reduced, current
+- measured room temperature (Raumisttemperatur) from the assigned room unit
 - flow target temperatures: comfort, normal, reduced, special level, current
 - current flow temperature
+
+The measured room temperature was verified on HK1 with a WEM-RG1.
+Home Assistant shows the sensor as unavailable if the controller reports
+`0x8000`. A reading of 0 °C is valid. For HK2 and HK3, the integration uses
+the corresponding circuit address. These addresses are covered by software
+tests and still need hardware verification.
 
 The following read-only HK1 settings were compared with a WTC-GW 15-B
 display in [#11](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/pull/11).
@@ -479,6 +486,7 @@ Entities include:
 - summer/winter changeover
 - current status
 - room target temperatures: comfort, normal, reduced, current
+- measured room temperature (Raumisttemperatur) from the assigned room unit
 - flow target temperatures: comfort, normal, reduced, special level, current
 - current flow temperature
 

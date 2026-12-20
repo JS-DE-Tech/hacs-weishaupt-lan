@@ -344,6 +344,7 @@ class WeishauptSensorEntity(
         """Return True if the sensor data is available."""
         if self._sensor_def.key in (
             TIMESTAMP_KEY, DRIFT_KEY, "sg_device_date", "sg_device_clock_time",
+            "sg_raumisttemperatur", "hk_raumisttemperatur", "hk3_raumisttemperatur",
         ):
             return super().available and self.native_value is not None
         if self._sensor_def.key in NETWORK_STRING_SENSOR_KEYS:

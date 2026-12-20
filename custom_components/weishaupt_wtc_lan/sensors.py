@@ -231,6 +231,26 @@ IP_MODE_MAP = {
 }
 
 
+def _room_temperature(group: WeishauptDeviceGroup, mx: int) -> WeishauptSensorDefinition:
+    """Measured temperature from the room unit assigned to this circuit."""
+    return WeishauptSensorDefinition(
+        key=f"{group.value}_raumisttemperatur",
+        name="Raumisttemperatur" if mx == 0 else "HK Raumisttemperatur",
+        mi=0x02,
+        mx=mx,
+        ox=0x258B,
+        os=0x02,
+        vs=2,
+        group=group,
+        modbus_reg="",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+        unit=UnitOfTemperature.CELSIUS,
+        scale=0.1,
+        signed=True,
+    )
+
+
 # ============================================================================
 # Sensor definitions — SG (Systemgerät) — Modbus 100-155
 # ============================================================================
@@ -434,6 +454,7 @@ SG_SENSORS: list[WeishauptSensorDefinition] = [
         scale=0.1,
         signed=True,
     ),
+    _room_temperature(WeishauptDeviceGroup.SG, mx=0),
     # HK1 minimum flow target: request VS=1, response VS=2
     WeishauptSensorDefinition(
         key="sg_vorlaufsolltemperatur_minimal_hk1",
@@ -2234,6 +2255,7 @@ HK_SENSORS: list[WeishauptSensorDefinition] = [
         scale=0.1,
         signed=True,
     ),
+    _room_temperature(WeishauptDeviceGroup.HK, mx=1),
     WeishauptSensorDefinition(
         key="hk_vorlaufsolltemperatur_komfort",
         name="HK Vorlaufsolltemperatur Komfort",
