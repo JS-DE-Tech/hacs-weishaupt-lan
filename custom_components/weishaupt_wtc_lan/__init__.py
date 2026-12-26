@@ -77,6 +77,7 @@ PLATFORMS: list[Platform] = [
     Platform.NUMBER,
     Platform.BUTTON,
     Platform.SWITCH,
+    Platform.TIME,
 ]
 
 WTC_POWER_KEY = "wtc_waermeleistung_vpt"

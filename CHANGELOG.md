@@ -3,6 +3,12 @@
 This history covers all [published releases](https://github.com/JS-DE-Tech/hacs-weishaupt-lan/releases).
 The [integration manifest](custom_components/weishaupt_wtc_lan/manifest.json) shows the code version on this branch.
 
+## Unreleased
+
+### Added
+- A time entity for the end of the HK1 party or heating pause (`02/00/2588/02` hour, `02/00/2588/03` minute). It accepts quarter hours and writes only the register that changes. Writing has not been tested on hardware yet.
+- A read-only sensor that shows whether the HK1 party or heating pause is active (`02/00/2587/02`).
+
 ## 0.6.1 - 2026-12-14
 
 ### Changed

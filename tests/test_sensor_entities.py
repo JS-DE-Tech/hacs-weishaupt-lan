@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib.util
 import copy
 import itertools
-from datetime import datetime, timezone
+from datetime import datetime, time, timezone
 from pathlib import Path
 from types import SimpleNamespace
 import sys
@@ -83,6 +83,9 @@ sys.modules["homeassistant.components.button"] = button_component
 switch_component = types.ModuleType("homeassistant.components.switch")
 switch_component.SwitchEntity = type("SwitchEntity", (), {})
 sys.modules["homeassistant.components.switch"] = switch_component
+time_component = types.ModuleType("homeassistant.components.time")
+time_component.TimeEntity = type("TimeEntity", (), {})
+sys.modules["homeassistant.components.time"] = time_component
 exceptions = sys.modules.setdefault(
     "homeassistant.exceptions", types.ModuleType("homeassistant.exceptions")
 )
@@ -181,6 +184,9 @@ button_platform = load_module(
 
 switch_platform = load_module(
     "custom_components.weishaupt_wtc_lan.switch", PACKAGE_ROOT / "switch.py"
+)
+time_platform = load_module(
+    "custom_components.weishaupt_wtc_lan.time", PACKAGE_ROOT / "time.py"
 )
 
 
@@ -398,7 +404,7 @@ class SensorEntityTests(unittest.IsolatedAsyncioTestCase):
     async def test_first_setup_registers_real_parent_id_in_every_platform_order(self):
         """Any platform order must not depend on sensor being first."""
         for platforms in itertools.permutations(
-            [sensor, select_platform, number_platform, button_platform, switch_platform]
+            [sensor, select_platform, number_platform, button_platform, switch_platform, time_platform]
         ):
             with self.subTest(order=[item.__name__ for item in platforms]):
                 self.registry = DeviceRegistry()
@@ -1388,6 +1394,73 @@ class SensorEntityTests(unittest.IsolatedAsyncioTestCase):
             entity for entity in added if entity._sensor_def.key == "hk_betriebsart_vorgabe"
         )
         self.assertEqual(hk2_select.current_option, "Zeitprogramm 1")
+
+
+class PartyEndTimeTests(unittest.IsolatedAsyncioTestCase):
+    """Test the time entity built from the HK1 party end registers."""
+
+    HOUR = "sg_party_ende_stunde_hk1"
+    MINUTE = "sg_party_ende_minute_hk1"
+
+    def _entity(self, hour: int | None = 22, minute: int | None = 30):
+        data = {}
+        if hour is not None:
+            data[self.HOUR] = {"value_int": hour}
+        if minute is not None:
+            data[self.MINUTE] = {"value_int": minute}
+        coordinator = SimpleNamespace(data=data, async_enqueue_write=AsyncMock())
+        entity = time_platform.WeishauptTimeEntity(
+            coordinator=coordinator,
+            description=time_platform.TIME_DESCRIPTIONS[0],
+            hour_def=sensor_by_key(self.HOUR),
+            minute_def=sensor_by_key(self.MINUTE),
+            entry=SimpleNamespace(entry_id="entry-123"),
+        )
+        return entity, coordinator.async_enqueue_write
+
+    def test_addresses(self) -> None:
+        for key, os_val in ((self.HOUR, 0x02), (self.MINUTE, 0x03)):
+            definition = sensor_by_key(key)
+            self.assertEqual(
+                (definition.mi, definition.mx, definition.ox, definition.os, definition.vs),
+                (0x02, 0x00, 0x2588, os_val, 1),
+            )
+            self.assertEqual(heating_circuits.heating_circuit_for_sensor(definition), 1)
+
+    def test_reads_time_including_midnight(self) -> None:
+        self.assertEqual(self._entity()[0].native_value, time(22, 30))
+        midnight = self._entity(0, 0)[0]
+        self.assertEqual(midnight.native_value, time(0, 0))
+        self.assertTrue(midnight.available)
+
+    def test_missing_or_invalid_values_are_unavailable(self) -> None:
+        for hour, minute in ((None, 30), (22, None), (24, 0), (22, 60), (255, 255)):
+            with self.subTest(hour=hour, minute=minute):
+                entity = self._entity(hour, minute)[0]
+                self.assertIsNone(entity.native_value)
+                self.assertFalse(entity.available)
+
+    async def test_writes_only_changed_registers(self) -> None:
+        for target, expected in (
+            (time(22, 45), [(self.MINUTE, 45)]),
+            (time(23, 30), [(self.HOUR, 23)]),
+            (time(0, 0), [(self.HOUR, 0), (self.MINUTE, 0)]),
+            (time(22, 30), []),
+        ):
+            with self.subTest(target=target):
+                entity, write = self._entity()
+                await entity.async_set_value(target)
+                self.assertEqual(
+                    [(call.args[0].key, call.args[1]) for call in write.await_args_list],
+                    expected,
+                )
+
+    async def test_rejects_times_between_quarter_hours(self) -> None:
+        entity, write = self._entity()
+        for target in (time(22, 4), time(22, 45, 1)):
+            with self.assertRaises(time_platform.HomeAssistantError):
+                await entity.async_set_value(target)
+        write.assert_not_awaited()
 
 
 if __name__ == "__main__":

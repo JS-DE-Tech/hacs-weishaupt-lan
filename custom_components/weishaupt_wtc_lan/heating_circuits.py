@@ -85,6 +85,9 @@ HK1_SENSOR_KEYS = {
     "sg_vorlaufsolltemperatur_heizgrenze_hk1",
     "sg_frostschutz_aussentemperatur_hk1",
     "sg_aufheizoptimierung_hk1",
+    "sg_party_heizpause_hk1",
+    "sg_party_ende_stunde_hk1",
+    "sg_party_ende_minute_hk1",
     "sg_gebaeudebauweise_hk1",
     "sg_hk1_candidate_mischerstellung_soll",
     "sg_hk1_candidate_mischerstellung_ist",
@@ -110,6 +113,12 @@ SWITCH_SENSOR_KEYS = {
 NUMBER_SENSOR_KEYS = {
     "sg_wwsolltemperatur_normal",
     "sg_wwsolltemperatur_absenk",
+}
+
+# Hour and minute registers that are combined into one time entity.
+TIME_SENSOR_KEYS = {
+    "sg_party_ende_stunde_hk1",
+    "sg_party_ende_minute_hk1",
 }
 
 SELECT_SENSOR_KEYS = {

@@ -20,6 +20,7 @@ from .heating_circuits import (
     DEVICE_GROUP_SYSTEM,
     NUMBER_SENSOR_KEYS,
     SWITCH_SENSOR_KEYS,
+    TIME_SENSOR_KEYS,
     WARM_WATER_SENSOR_KEYS,
     device_suffix_for_sensor,
     heating_circuit_for_sensor,
@@ -233,7 +234,12 @@ async def async_setup_entry(
         if (
             is_writable_operating_mode_definition(sensor_def)
             or sensor_def.key
-            in (NUMBER_SENSOR_KEYS | SWITCH_SENSOR_KEYS | {"sg_warmwasser_push"})
+            in (
+                NUMBER_SENSOR_KEYS
+                | SWITCH_SENSOR_KEYS
+                | TIME_SENSOR_KEYS
+                | {"sg_warmwasser_push"}
+            )
         ):
             continue
 

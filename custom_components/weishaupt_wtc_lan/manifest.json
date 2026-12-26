@@ -16,6 +16,7 @@
         "select",
         "number",
         "button",
-        "switch"
+        "switch",
+        "time"
     ]
 }

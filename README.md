@@ -482,6 +482,13 @@ Entities include:
 - flow target temperatures: comfort, normal, reduced, special level, current
 - current flow temperature
 
+#### Party or Heating Pause End Time
+
+The time entity **Party/Heizpause Ende HK1** sets the end time of the party or
+heating pause (`02/00/2588/02` hour, `02/00/2588/03` minute). It accepts quarter
+hours such as 22:45. The end time has no effect while the sensor
+**Party/Heizpause HK1** shows **Aus**. Changing it does not switch the function on.
+
 ### Domestic Hot Water
 
 Domestic hot water is exposed as a separate logical Home Assistant device.

@@ -74,6 +74,7 @@ const.Platform = SimpleNamespace(
     NUMBER="number",
     BUTTON="button",
     SWITCH="switch",
+    TIME="time",
 )
 const.PERCENTAGE = "%"
 const.UnitOfEnergy = SimpleNamespace(KILO_WATT_HOUR="kWh")
